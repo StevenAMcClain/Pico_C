@@ -47,7 +47,7 @@ add_compile_options(-Wall -Wextra)                      # Extra checking for all
 # Add executable. Default name is the project name, version 0.1
 
 add_executable(StartLightBLE2W 
-    StartLightBLE2W.c 
+    core/StartLightBLE2W.c 
 
     commands/cmd_table.c
     commands/cmd_help.c

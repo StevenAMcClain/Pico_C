@@ -1,0 +1,67 @@
+// File: atom-grammar.txt
+
+// (* Top-level input *)
+
+// Input          ::= CommandLine LF
+
+// CommandLine    ::= WS* Command Parameters?
+//                 | WS*                      (* empty line *)
+
+// Command        ::= Word                     (* must match a known command *)
+
+
+// (* Parameters *)
+
+// Parameters     ::= WS+ Parameter1 (WS+ Parameter2)?
+
+// Parameter1     ::= Parameter
+// Parameter2     ::= Parameter
+
+// Parameter      ::= Number | Word
+
+
+// (* Numbers *)
+
+// Number         ::= Sign? (Int | Hex | Bin | Float | Char)
+
+// Sign           ::= "-" | "+"
+
+// Int            ::= Digit+                   (* promoted to INT or UINT *)
+
+// Hex            ::= "0x" HexDigit+           (* promoted to UINT, flagged HEX *)
+
+// Bin            ::= "0b" BinDigit+           (* promoted to UINT/BYTE, flagged BIN *)
+
+// Float          ::= Sign? Digit+ "." Digit+  (* promoted to FLOAT *)
+
+// Char           ::= "'" AnyChar "'"          (* promoted to BYTE, flagged CHAR *)
+
+// NOTE: a leading Sign applies to Int, Hex, and Bin (promoted to INT when
+// present); it does NOT apply to Char literals, which are unsigned by
+// definition.
+
+
+// (* Words *)
+
+// Word           ::= WordChar+
+
+// WordChar       ::= any non-space, non-control ASCII except LF
+
+
+// (* Lexical classes *)
+
+// Digit          ::= "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+
+// BinDigit       ::= "0" | "1"
+
+// HexDigit       ::= Digit
+//                 | "a" | "b" | "c" | "d" | "e" | "f"
+//                 | "A" | "B" | "C" | "D" | "E" | "F"
+
+// WS             ::= (" " | "\t" | "\r")+
+
+// LF             ::= "\n"
+
+// AnyChar        ::= any ASCII character except "'" and LF
+
+// End File: atom-grammar.txt
