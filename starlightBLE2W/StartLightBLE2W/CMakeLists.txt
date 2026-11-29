@@ -48,52 +48,8 @@ add_compile_options(-Wall -Wextra)                      # Extra checking for all
 
 add_executable(StartLightBLE2W 
     StartLightBLE2W.c 
-    BLECore.c
-    spsc_queue.c
-    dev_info_service.c
-    nus_service.c
-    io_service.c
-
-    io_service_gpio.c
-    io_service_pwm.c
-    io_service_bus.c
-    io_service_led.c
-    io_service_strip.c
-
-    globmatch.c
-    picoflash.c
-    psram.c
-    ws2812.c
-
-    error.c
-    debug_pin.c
-
-    picopins.c
-    picopio.c
-    picopwm.c
-
-    balloc.c
-    hashtab.c
-    heap.c
-
-    shell.c
-    config.c
-
-    notifier.c
-    watcher.c
-
-    atom.c
-    context.c
-    operator.c
-    lexer.c
-    parser.c
-    evaluator.c
-    print.c
-    command.c
-    variables.c
 
     commands/cmd_table.c
-
     commands/cmd_help.c
     commands/cmd_if.c
     commands/cmd_list.c
@@ -104,14 +60,57 @@ add_executable(StartLightBLE2W
     commands/cmd_test.c
     commands/cmd_watch.c
     commands/cmd_misc.c
-    var_list.c
+
+    core/BLECore.c
+    core/conn.c
+    core/msglog.c
+    core/notifier.c
+    core/nus_service.c
+    core/spsc_queue.c
+    core/watcher.c
+
+    device/debug_pin.c
+    device/picoflash.c
+    device/picopins.c
+    device/picopio.c
+    device/picopwm.c
+    device/psram.c
+    device/ws2812.c
+
+    lib/balloc.c
+    lib/config.c
+    lib/debug.c
+    lib/error.c
+    lib/globmatch.c
+    lib/hashtab.c
+    lib/heap.c
+
+    services/dev_info_service.c
+    services/ABLE_service.c
+    services/io_service_gpio.c
+    services/io_service_pwm.c
+    services/io_service_bus.c
+    services/io_service_led.c
+    services/io_service_strip.c
+
+    shell/atom.c
+    shell/context.c
+    shell/command.c
+    shell/evaluator.c
+    shell/lexer.c
+    shell/operator.c
+    shell/parser.c
+    shell/print.c
+    shell/shell.c
+    shell/var_list.c
+    shell/variables.c
     )
 
 pico_set_program_name(StartLightBLE2W "StartLightBLE2W")
 pico_set_program_version(StartLightBLE2W "0.1")
 
 # Generate PIO header
-pico_generate_pio_header(StartLightBLE2W ${CMAKE_CURRENT_LIST_DIR}/ws2812.pio)
+pico_generate_pio_header(StartLightBLE2W ${CMAKE_CURRENT_LIST_DIR}/device/ws2812.pio)
 
 # target_link_options(StartLightBLE2W PRIVATE -T custom.ld)
 
@@ -126,7 +125,12 @@ pico_enable_stdio_usb(StartLightBLE2W 0)
 # Add the standard include files to the build
 target_include_directories(StartLightBLE2W PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}
-        ${CMAKE_CURRENT_LIST_DIR}/headers
+        ${CMAKE_CURRENT_LIST_DIR}/commands
+        ${CMAKE_CURRENT_LIST_DIR}/core
+        ${CMAKE_CURRENT_LIST_DIR}/device
+        ${CMAKE_CURRENT_LIST_DIR}/lib
+        ${CMAKE_CURRENT_LIST_DIR}/services
+        ${CMAKE_CURRENT_LIST_DIR}/shell
 )
 
 # Add any user requested libraries
