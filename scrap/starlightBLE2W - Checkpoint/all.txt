@@ -1,0 +1,4832 @@
+// File: atom.h
+
+#ifndef ATOM_H
+#define ATOM_H
+
+#include "magic.h"
+
+typedef double FLOAT_TYPE;
+typedef uint32_t INT_TYPE;
+
+
+typedef enum operator
+{
+    OP_UNKNOWN = 0,      // Always must be zero.
+
+    OP_COMMAND,
+
+    // Postfix / primary
+    OP_CALL,        // ()
+    OP_INDEX,       // []
+    OP_MEMBER,      // .
+
+    // Unary
+    OP_NEG,         // unary -
+    OP_POS,         // unary +
+    OP_NOT,         // !
+    OP_BITNOT,      // ~
+
+    // Multiplicative
+    OP_MUL,
+    OP_DIV,
+    OP_MOD,
+
+    // Additive
+    OP_ADD,
+    OP_SUB,
+
+    // Shift
+    OP_SHL,
+    OP_SHR,
+
+    // Relational
+    OP_LT,
+    OP_LE,
+    OP_GT,
+    OP_GE,
+
+    // Equality
+    OP_EQ,
+    OP_NE,
+
+    // Bitwise
+    OP_AND,
+    OP_XOR,
+    OP_OR,
+
+    // Logical
+    OP_LAND,
+    OP_LOR,
+
+    // Assignment
+    OP_ASSIGN,
+    OP_ADD_ASSIGN,
+    OP_SUB_ASSIGN,
+    OP_MUL_ASSIGN,
+    OP_DIV_ASSIGN,
+    OP_SHL_ASSIGN,
+    OP_SHR_ASSIGN,
+    OP_AND_ASSIGN,
+    OP_XOR_ASSIGN,
+    OP_OR_ASSIGN,
+    OP_MOD_ASSIGN,
+
+    OP_MAX
+} operator_t;
+
+
+typedef enum
+{
+    ATOM_TYPE_UNDEFINED,    // nothing.
+    ATOM_TYPE_BOOL,         // boolean value (stored in i)
+    ATOM_TYPE_BYTE,         // unsigned 8-bit integer.
+    ATOM_TYPE_INT,          // signed 32-bit integer.
+    ATOM_TYPE_UINT,         // unsigned 32-bit integer.
+    ATOM_TYPE_FLOAT,        // Floating point.
+    ATOM_TYPE_WORD,         // ASCII word (may be name).
+    ATOM_TYPE_OPERATOR,     // Operator
+    ATOM_TYPE_PUNCTUATION,  // Punctuation
+    ATOM_TYPE_RSTRING,      // Relative string (stored in i)
+    ATOM_TYPE_CSTRING,      // Constant string (stored in ptr)
+    ATOM_TYPE_COMMAND,      // A pointer to a Command
+    ATOM_TYPE_ATOM,         // A pointer to an atom
+    ATOM_TYPE_VARIABLE,     // A pointer to a variable.
+
+} atom_type_t;
+
+
+typedef enum
+{
+    ATOM_FLAG_NONE           = 0,   // No extras.
+    ATOM_FLAG_IS_CHARACTER   = 1,   // Character literal mode:  'c'
+    ATOM_FLAG_IS_NEGATIVE    = 2,   // Negative sign: -123
+    ATOM_FLAG_IS_BINARY      = 3,   // Binary mode: 0b1010
+    ATOM_FLAG_IS_HEXIDECIMAL = 4,   // Hex mode: 0xFF
+
+    ATOM_FLAG_IS_POINTER     = 16,
+    ATOM_FLAG_IS_READONLY    = 32
+
+} atom_flag_t;
+
+#define ATOM_FLAG_FORMAT_MASK 0x000F
+
+
+typedef struct atom
+{
+    magic_t magic;                  // Must be ATOM_MAGIC
+
+    atom_type_t type;
+    atom_flag_t flag;
+    int32_t link;                   // Relative offset to next atom.
+
+    union
+    {
+        uint8_t b;                  // ATOM_TYPE_BYTE
+        int32_t i;                  // ATOM_TYPE_INT
+        uint32_t ui;                // ATOM_TYPE_UINT
+        FLOAT_TYPE f;               // ATOM_TYPE_FLOAT
+        operator_t op;              // ATOM_TYPE_OPERATOR
+        volatile void* ptr;         // ATOM_TYPE_(*)
+        ptrdiff_t rptr;             // ATOM_TYPE_RSTRING
+        char word[MAX_WORD_SIZE];   // ATOM_TYPE_WORD
+
+    } data;
+    
+} atom_t;
+
+
+#define ATOM_VAL(a, t, v) (((a)->flag & ATOM_FLAG_IS_POINTER) ? *((volatile t*)(a)->data.ptr) : (a)->data.v)
+
+#define PTR_RLINK(base, dest) ((ptrdiff_t)((char*)(dest) - (char*)(base)))
+#define RLINK_PTR(base, offs) ((void*)((char*)(base) + (ptrdiff_t)(offs)))
+
+extern const char* Atom_TypeString(atom_t* atom);
+
+extern void Atom_Zap(atom_t* atom);
+
+extern void Atom_Copy(atom_t* dest, const atom_t* src);
+
+extern void Atom_Promote(atom_t* atom);     // Try to convert word to 'better' type.
+
+extern void Atom_Promote_List(atom_t* atom);
+
+extern void Atom_Dump(atom_t* atom, char** buffp, size_t* sizep);
+
+extern  void Atom_Dump_List(atom_t* atom, char** buffp, size_t* sizep);
+
+extern const char* Operator_String(operator_t op);
+
+#endif // ATOM_H
+
+// End of file: atom.h
+// File: balloc.h
+
+#ifndef BALLOC_H
+#define BALLOC_H
+
+typedef void* balloc_h;
+
+extern balloc_h PSRAM_Balloc;
+
+extern balloc_h PSram_Init(void);
+
+extern balloc_h Balloc_Init(uint8_t* base, size_t size);
+
+extern void Balloc_Clear(balloc_h bh);
+extern void* Balloc_Base(balloc_h bh);
+
+extern void* Balloc(balloc_h bp, size_t size);
+extern void* Ballocz(balloc_h bp, size_t size);
+
+extern bool Balloc_Reserve(balloc_h bh);
+extern void Balloc_Release(balloc_h bh);
+extern void* Balloc_Top(balloc_h bh);
+extern size_t Balloc_Left(balloc_h bh);
+
+#endif // BALLOC_H
+
+// End of file: balloc.h
+// File: command.h
+
+#ifndef COMMAND_H
+#define COMMAND_H
+
+typedef enum Command_Code
+{
+    MATCH_CODE_FAIL = -1,
+    MATCH_CODE_NONE = 0,
+    //
+    // Positive match codes are reserved for valid commands.
+
+} command_code_t;
+
+
+typedef struct Command
+{
+    const char* name;       // Full match string.
+    command_code_t code;    // Match code when matched.
+
+    void* function;         // function pointer to call when matched (optional).
+    void* data;             // user data associated with this match item (optional).
+
+} command_t;
+
+
+typedef struct Matcher
+{
+    size_t     count;      // Number of commands in the array.
+    command_t* command;    // Pointer to the first command.
+
+} command_array_t;
+
+
+extern command_t* Command_Find_Code(command_array_t* commands, command_code_t code);
+
+extern command_t* Command_Find_Name(command_array_t* commands, const char* name);
+
+#include "atom.h"
+
+typedef void (*Command_Function)(command_t* name, size_t num_params, atom_t* params);
+
+extern void Command_Run(command_t* name, size_t num_params, atom_t* params);
+
+#endif // COMMAND_H
+
+// End of file: command.h
+// File: common.h
+
+#ifndef COMMON_H
+#define COMMON_H
+
+// #define BOARD_PICO_W 1
+// #define BOARD_PICO2_W 1
+// #define BOARD_PICO_W_PLUS 1
+#define BOARD_REDBOARD_IOT_RP2350 1
+
+#if defined(BOARD_PICO_W_PLUS) || defined(BOARD_REDBOARD_IOT_RP2350)
+#define PICO_USE_PSRAM 1
+#endif
+
+#include <stddef.h> 
+#include <stdbool.h>
+#include <stdint.h>
+#include "pico/stdlib.h"
+
+#define PRIVATE static
+#define PUBLIC
+
+#define NIL ((void*)0)
+#define FLOAT float
+
+#define FOREVER for(;;)
+
+#define BIT(x) (1<<(x))
+
+#define ARRAY_SIZE(x) (sizeof(x) / sizeof(*x))
+
+#define AFTER_PTR(x, s) ((void*)(((uint8_t*)(x)) + (s)))
+
+//------------------------
+#define ERRORS /**/
+
+#ifdef ERRORS
+#define E(x) x
+#else
+#define E(x)
+#endif
+
+
+// extern void _Printf(const char *fmt, ...);
+// #define PRINTF _Printf
+
+// extern void ObLED_On(void);
+// extern void ObLED_Off(void);
+
+#define MAX_WORD_SIZE 20
+#define MAX_DESCRIPTOR_SIZE 32
+
+// BTStack defines.
+#define ENABLE_LOG_INFO 0
+#define ENABLE_LOG_ERROR 1
+#define ENABLE_LOG_DEBUG 0
+
+#define EQUAL 0
+
+#define UNUSED(x) (void)(x)
+
+typedef uint16_t handle_t;
+
+#endif   // COMMON_H
+
+// EndFile: common.h
+// File: Debug.h
+
+#ifndef DEBUG_H
+#define DEBUG_H
+
+//------------------------
+// #define USE_DEBUG /**/
+
+extern uint32_t Debug_Mask;
+
+#define DEBUG_PRINTF    BIT(0)
+#define DEBUG_BUSY      BIT(1)
+#define DEBUG_BLOB      BIT(2)
+#define DEBUG_PARSER    BIT(3)
+#define DEBUG_CONFIG    BIT(4)
+#define DEBUG_SCENES    BIT(5)
+#define DEBUG_BLUETOOTH BIT(6)
+#define DEBUG_BLESERVICE BIT(7)
+#define LEXER_DEBUG_DUMP BIT(8)
+
+#define DEBUG_ALL ((uint32_t)(-1))
+
+#ifdef USE_DEBUG
+#define D(m, x) {if ((m & Debug_Mask) == m) {x}}
+#define DBG(m, fmt, ...) {if ((m & Debug_Mask) == m) {printf("%s:"fmt, __func__, ##__VA_ARGS__);}}
+#else
+#define D(m, x)
+#define DBG(m, fmt, ...)
+#endif
+
+#endif // DEBUG_H
+
+// EndFile: Debug.h
+// File: error.h
+
+#ifndef ERROR_H
+#define ERROR_H
+
+#define MAX_ERROR_LINES 10
+#define MAX_ERROR_SIZE 80
+#define ERROR_BUFFER_SIZE (MAX_ERROR_LINES * MAX_ERROR_SIZE)
+
+extern size_t Error_Count;
+
+extern uint32_t Error_Serial;      // Incremented on every post; compare before/after to detect errors.
+
+extern void Error_Clear(void);
+
+extern void Error_Set_Buffer(char* /*buff*/, size_t /*buff_size*/);
+
+extern bool Error_Get_Error_Line(size_t n, char**error_line);
+
+extern bool Error_Posted(void);   // returns true if errors have been posted.
+
+extern void Error_Dump(char* message);
+
+extern void Error_Post(const char* /*fmt*/, ...);
+
+#define POST_ERROR(fmt, ...) Error_Post("%s:"fmt, __func__, ##__VA_ARGS__)
+
+#endif // ERROR_H
+
+// End of file: error.h
+// File: evaluator.h
+
+#ifndef EVALUATOR_H
+#define EVALUATOR_H
+
+#include "atom.h"
+#include "balloc.h"
+#include "parser.h"
+
+extern atom_t *Eval_Expression(balloc_h heap, const expression_t *expr);
+extern atom_t *Eval_Expr_List(balloc_h heap, const expr_list_t *list);
+
+#endif // EVALUATOR_H
+
+// End of file: evaluator.h
+#ifndef HASHTAB_H
+#define HASHTAB_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+typedef signed short NAME;
+
+typedef struct hash 
+{
+    char*   key;       // owned string
+    void*   value;     // user payload
+    bool    used;      // slot is occupied
+    bool    tomb;      // slot was used but deleted
+    
+} hash_t;
+
+
+typedef struct hash_table 
+{
+    size_t capacity;   // total slots
+    size_t count;      // active entries
+    hash_t* slots;     // array of slots
+
+} hash_table_t;
+
+
+hash_table_t* Hash__Initialize(NAME num_names);
+void          Hash__Terminate(hash_table_t* ht);
+
+NAME          Hash__Lookup(hash_table_t* ht, const char* string, bool update);
+void          Hash__Remove(hash_table_t* ht, NAME name);
+
+void*         Hash__Set_Value(hash_table_t* ht, NAME name, void* ptr);
+void*         Hash__Get_Value(hash_table_t* ht, NAME name);
+
+#endif
+// File: lexer.h
+
+#ifndef LEXER_H
+#define LEXER_H
+
+#include "atom.h"
+#include "balloc.h"
+
+#define ASCII_CR '\r'
+#define ASCII_LF '\n'
+
+#define IS_SPACE(ch) ((ch) == ' ' || (ch) == '\t' || (ch) == ASCII_CR)
+
+
+typedef void* lexer_h;
+
+typedef void (*process_f)(balloc_h heap, atom_t* first);    // Called to process lexed atoms.
+
+extern lexer_h Lexer_Initialize(size_t heap_size, process_f process);
+
+extern bool Lexer_Reset(lexer_h lh);
+
+extern balloc_h Lexer_Heap(lexer_h lh);
+
+extern atom_t* Lexer_Trim_End(atom_t* first);
+
+extern void Lexer_Process_Buffer(lexer_h ph, char* buff, size_t buff_size);
+
+extern bool Is_Punctuation_Char(char c);
+
+extern void Lexer_Dump(lexer_h lh);
+extern bool Lexer_End(lexer_h lh);
+
+#endif // LEXER_H
+
+// End of file: lexer.h
+// File: magic.h
+
+#ifndef MAGIC_H
+#define MAGIC_H
+
+typedef uint32_t magic_t;
+
+#define ATOM_MAGIC 0xA0A0A0A0
+#define EXPR_MAGIC 0xE0E0E0E0
+
+#endif // MAGIC_H
+
+// End of file: magic.h
+// File: psram.h
+
+#ifndef PSRAM_H
+#define PSRAM_H
+
+#include "balloc.h"
+
+extern bool PSRAM_Ready;
+extern balloc_h PSRAM_Balloc;
+
+extern balloc_h PSram_Init(void);
+
+bool Is_Psram_Ptr(const void* ptr);
+
+#endif // PSRAM_H
+
+// End of file: psram.h
+// File: parser.h
+
+#ifndef PARSER_H
+#define PARSER_H
+
+#include "atom.h"
+#include "balloc.h"
+#include "magic.h"
+
+typedef struct expression
+{
+    magic_t magic;      // identify expression_t
+
+    atom_t* lhs;          // command atom OR normal lhs
+    operator_t op;        // OP_COMMAND or normal operator
+    atom_t* rhs;          // normal RHS OR NULL for command
+
+    struct expr_list* args;    // NEW: only used when op == OP_COMMAND
+
+} expression_t;
+
+typedef struct expr_list
+{
+    struct expr_list* next;
+
+    expression_t* expr;
+
+} expr_list_t;
+
+
+extern expr_list_t *Expr_List_Build(balloc_h heap, atom_t *first_atom);
+extern void Expr_List_Dump(const expr_list_t* expr_list);
+
+#endif // PARSER_H
+
+// End of file: parser.h
+// File: shell.h
+
+#ifndef SHELL_H
+#define SHELL_H
+
+extern void Post_Output(const char* buffer, uint16_t buffer_size);
+
+extern void Shell(void);
+
+#endif // SHELL_H
+
+// End of file: shell.h
+// File: spsc_queue.h
+
+#ifndef SPSC_QUEUE_H
+#define SPSC_QUEUE_H
+
+extern void spsc_queue_init(void);
+
+extern void ble_rx(const char* data, size_t len);   // called from BLE thread
+
+typedef void (*packet_processor_t)(char* data, size_t len);
+
+extern void consume(packet_processor_t processor);   // called from core1 thread
+
+#endif // SPSC_QUEUE_H
+
+
+// End of file: spsc_queue.h
+// File: variables.h
+
+#ifndef VARIABLES_H
+#define VARIABLES_H
+
+#define MAX_VARIABLES 50
+
+#include "atom.h"
+
+typedef struct variable
+{
+    const char* name;
+    atom_t atom;
+
+} variable_t;
+
+
+extern void Var_Initialize(void);
+
+extern void Var_Set(const char* name, atom_t* value);
+
+extern variable_t* Var_Get(const char* name);
+
+#endif // VARIABLES_H
+
+// End of file: variables.h// File: atom.c
+
+#include "common.h"
+#include "atom.h"
+
+#include <ctype.h>
+#include <inttypes.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "command.h"
+#include "error.h"
+#include "lexer.h"
+#include "variables.h"
+
+extern command_array_t Command_Array;
+
+PRIVATE const char* operator_strings[] =
+{
+    [OP_UNKNOWN]      = "???",
+    [OP_COMMAND]      = "command",
+
+    // Postfix / primary
+    [OP_CALL]         = "()",      // function call
+    [OP_INDEX]        = "[]",      // indexing
+    [OP_MEMBER]       = ".",       // member access
+
+    // Unary
+    [OP_NEG]          = "-",       // unary -
+    [OP_POS]          = "+",       // unary +
+    [OP_NOT]          = "!",       // logical not
+    [OP_BITNOT]       = "~",       // bitwise not
+
+    // Multiplicative
+    [OP_MUL]          = "*",
+    [OP_DIV]          = "/",
+    [OP_MOD]          = "%",
+
+    // Additive
+    [OP_ADD]          = "+",
+    [OP_SUB]          = "-",
+
+    // Shift
+    [OP_SHL]          = "<<",
+    [OP_SHR]          = ">>",
+
+    // Relational
+    [OP_LT]           = "<",
+    [OP_LE]           = "<=",
+    [OP_GT]           = ">",
+    [OP_GE]           = ">=",
+
+    // Equality
+    [OP_EQ]           = "==",
+    [OP_NE]           = "!=",    
+
+    // Bitwise
+    [OP_AND]          = "&",
+    [OP_XOR]          = "^",
+    [OP_OR]           = "|",
+
+    // Logical
+    [OP_LAND]         = "&&",
+    [OP_LOR]          = "||",
+
+    // Assignment
+    [OP_ASSIGN]       = "=",
+    [OP_ADD_ASSIGN]   = "+=",
+    [OP_SUB_ASSIGN]   = "-=",
+    [OP_MUL_ASSIGN]   = "*=",
+    [OP_DIV_ASSIGN]   = "/=",
+    [OP_SHL_ASSIGN]   = "<<=",
+    [OP_SHR_ASSIGN]   = ">>=",
+    [OP_AND_ASSIGN]   = "&=",
+    [OP_XOR_ASSIGN]   = "^=",
+    [OP_OR_ASSIGN]    = "|=",
+    [OP_MOD_ASSIGN]   = "%=",
+};
+
+
+PRIVATE operator_t operator(const char* opstring)
+{
+    for (operator_t op = OP_NOT; op < OP_MAX; ++op)
+    {
+        if (strcmp(opstring, operator_strings[op]) == 0) { return op; }
+    }
+    return OP_UNKNOWN;
+}
+
+// PRIVATE operator_t operator(const char* opstring)
+// {
+//     operator_t op = 0;
+//     size_t count = ARRAY_SIZE(operator_strings);
+//     const char** op_str = operator_strings;
+
+//     while (count)
+//     {
+//         if (strcmp(opstring, *op_str) == 0)
+//         {
+//             return op;
+//         }
+//         --count; ++op; ++op_str;
+//     }
+//     return OP_UNKNOWN;
+// }
+
+
+PUBLIC const char* Operator_String(operator_t op)
+{
+    if (op >= OP_MAX) { op = OP_UNKNOWN; }
+    return operator_strings[op];
+}
+
+
+// ============================================================================
+//  BASIC UTILITIES
+// ============================================================================
+
+PUBLIC void Atom_Zap(atom_t* atom)
+{
+    memset(atom, 0, sizeof(atom_t));
+    atom->magic = ATOM_MAGIC;
+}
+
+
+PUBLIC void Atom_Copy(atom_t* dest, const atom_t* src)
+{
+    memcpy(dest, src, sizeof(atom_t));
+}
+
+
+// ============================================================================
+//  SAFE CHECKERS + CONVERTERS
+// ============================================================================
+
+PRIVATE bool check_binary(const uint8_t* ptr)
+{
+    if (*ptr == 0)
+    {
+        POST_ERROR("0b is not valid binary!");
+        return false;
+    }
+
+    while (*ptr)
+    {
+        if (*ptr != '0' && *ptr != '1')
+        {
+            POST_ERROR("invalid binary character '%c'!", *ptr);
+            return false;
+        }
+        ptr++;
+    }
+    return true;
+}
+
+
+PRIVATE bool convert_binary(const uint8_t* ptr, uint32_t* out)
+{
+    uint32_t val = 0;
+
+    while (*ptr)
+    {
+        if (val > (UINT32_MAX >> 1))
+        {
+            POST_ERROR("binary literal overflow!");
+            return false;
+        }
+
+        val = (val << 1) | (*ptr - '0');
+        ptr++;
+    }
+
+    *out = val;
+    return true;
+}
+
+
+PRIVATE bool check_hex(const uint8_t* ptr)
+{
+    if (*ptr == 0)
+    {
+        POST_ERROR("0x is not valid hex!");
+        return false;
+    }
+
+    while (*ptr)
+    {
+        uint8_t ch = tolower(*ptr);
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')))
+        {
+            POST_ERROR("invalid hex character '%c'!", *ptr);
+            return false;
+        }
+        ptr++;
+    }
+    return true;
+}
+
+
+PRIVATE bool convert_hex(const uint8_t* ptr, uint32_t* out)
+{
+    uint32_t val = 0;
+
+    while (*ptr)
+    {
+        uint8_t ch = tolower(*ptr);
+        uint32_t digit = (ch <= '9') ? (ch - '0') : (ch - 'a' + 10);
+
+        if (val > (UINT32_MAX >> 4))
+        {
+            POST_ERROR("hex literal overflow!");
+            return false;
+        }
+
+        val = (val << 4) | digit;
+        ptr++;
+    }
+
+    *out = val;
+    return true;
+}
+
+
+PRIVATE bool check_decimal(const uint8_t* ptr)
+{
+    if (*ptr == 0)
+        return false;
+
+    while (*ptr)
+    {
+        if (*ptr < '0' || *ptr > '9')
+        {
+            POST_ERROR("invalid decimal character '%c'!", *ptr);
+            return false;
+        }
+        ptr++;
+    }
+    return true;
+}
+
+
+PRIVATE bool convert_decimal(const uint8_t* ptr, uint32_t* out)
+{
+    uint32_t val = 0;
+
+    while (*ptr)
+    {
+        uint32_t digit = *ptr - '0';
+
+        if (   val >  UINT32_MAX / 10 
+           || (val == UINT32_MAX / 10 && digit > UINT32_MAX % 10))
+        {
+            POST_ERROR("decimal literal overflow!");
+            return false;
+        }
+
+        val = val * 10 + digit;
+        ptr++;
+    }
+
+    *out = val;
+
+    return true;
+}
+
+
+// ============================================================================
+//  FLOAT CHECK + CONVERT (STRICT GRAMMAR)
+//  Grammar: [Sign] Digit+ "." Digit+
+// ============================================================================
+
+// [sign] digits* [. digits*] [e [sign] digits+], at least one mantissa digit,
+// and it must have a '.' or an exponent (otherwise it's an integer).
+PRIVATE bool check_float(const char* s)
+{
+    const char* p = s;
+    size_t digits = 0;
+    bool has_dot = false, has_exp = false;
+
+    if (*p == '-' || *p == '+') { ++p; }
+
+    if (p[0] == '0' && (tolower((unsigned char)p[1]) == 'x' ||
+                        tolower((unsigned char)p[1]) == 'b')) { return false; }   // hex / binary
+
+    while (isdigit((unsigned char)*p)) { ++p; ++digits; }
+
+    if (*p == '.')
+    {
+        has_dot = true;
+        ++p;
+        while (isdigit((unsigned char)*p)) { ++p; ++digits; }
+    }
+
+    if (digits == 0) { return false; }
+
+    if (*p == 'e' || *p == 'E')
+    {
+        has_exp = true;
+        ++p;
+        if (*p == '+' || *p == '-') { ++p; }
+        if (!isdigit((unsigned char)*p)) { return false; }
+        while (isdigit((unsigned char)*p)) { ++p; }
+    }
+
+    return (has_dot || has_exp) && *p == '\0';
+}
+
+
+PRIVATE bool convert_float(const char* s, double* out)
+{
+    char* end;
+    double v = strtod(s, &end);
+
+    if (end == s || *end != '\0' || !isfinite(v))
+    {
+        POST_ERROR("float literal out of range!");
+        return false;
+    }
+    *out = v;
+    return true;
+}
+
+
+PRIVATE bool convert_octal(const uint8_t* ptr, uint32_t* out)
+{
+    uint32_t val = 0;
+
+    while (*ptr)
+    {
+        if (*ptr < '0' || *ptr > '7')
+        {
+            POST_ERROR("invalid octal character '%c'!", *ptr);
+            return false;
+        }
+        if (val > (UINT32_MAX >> 3))
+        {
+            POST_ERROR("octal literal overflow!");
+            return false;
+        }
+        val = (val << 3) | (uint32_t)(*ptr - '0');
+        ptr++;
+    }
+    *out = val;
+    return true;
+}
+
+
+// PRIVATE bool check_float(const char* s)
+// {
+//     const char* ptr = s;
+
+//     if (*ptr == '-' || *ptr == '+') { ptr++; }
+
+//     // Must have digits before decimal
+//     if (!isdigit((unsigned char)*ptr)) { return false; }
+
+//     while (isdigit((unsigned char)*ptr)) { ptr++; }
+
+//     if (*ptr != '.') { return false; }
+
+//     ptr++;
+
+//     // Must have digits after decimal
+//     if (!isdigit((unsigned char)*ptr)) { return false; }
+
+//     while (isdigit((unsigned char)*ptr)) { ptr++; }
+
+//     return (*ptr == '\0');
+// }
+
+
+// PRIVATE bool convert_float(const char* s, double* out)
+// {
+//     double sign = 1.0;
+//     const char* ptr = s;
+
+//     if (*ptr == '-')
+//     {
+//         sign = -1.0;
+//         ptr++;
+//     }
+//     else if (*ptr == '+')
+//     {
+//         ptr++;
+//     }
+
+//     double val = 0.0;
+
+//     while (isdigit((unsigned char)*ptr))
+//     {
+//         val = val * 10.0 + (*ptr - '0');
+//         ptr++;
+//     }
+
+//     ptr++; // skip '.'
+
+//     double frac = 0.0;
+//     double scale = 1.0;
+
+//     while (isdigit((unsigned char)*ptr))
+//     {
+//         scale *= 0.1;
+//         frac += (*ptr - '0') * scale;
+//         ptr++;
+//     }
+
+//     *out = sign * (val + frac);
+
+//     return true;
+// }
+
+
+// ============================================================================
+//  PROMOTION LOGIC
+// ============================================================================
+
+PRIVATE void atom_set_val(atom_t* atom, uint32_t val)
+{
+    if (val <= 0xFF)
+    {
+        atom->type = ATOM_TYPE_BYTE;
+        atom->data.ui = 0;
+        atom->data.b = val;
+    }
+    else
+    {
+        atom->type = ATOM_TYPE_UINT;
+        atom->data.ui = val;
+    }
+}
+
+
+// Parses an unsigned Int/Hex/Bin magnitude (no sign, no float, no char
+// literal). Used both for plain unsigned literals and for the magnitude
+// that follows an explicit Sign. Returns false (with an error already
+// posted via check_*) if the text isn't a valid literal of any of these
+// forms.
+PRIVATE bool parse_unsigned_magnitude(const char* s, uint32_t* out, uint8_t* flag_out)
+{
+    if (s[0] == '0' && tolower((unsigned char)s[1]) == 'b')
+    {
+        *flag_out = ATOM_FLAG_IS_BINARY;
+        return check_binary((const uint8_t*)s + 2) &&
+               convert_binary((const uint8_t*)s + 2, out);
+    }
+
+    if (s[0] == '0' && tolower((unsigned char)s[1]) == 'x')
+    {
+        *flag_out = ATOM_FLAG_IS_HEXIDECIMAL;
+        return check_hex((const uint8_t*)s + 2) &&
+               convert_hex((const uint8_t*)s + 2, out);
+    }
+
+    if (s[0] == '0' && s[1] != '\0')            // 0NNN: octal (0b / 0x were handled above)
+    {
+        *flag_out = 0;
+        return convert_octal((const uint8_t*)s + 1, out);
+    }
+    
+    *flag_out = 0;
+    return check_decimal((const uint8_t*)s) &&
+           convert_decimal((const uint8_t*)s, out);
+}
+
+
+PRIVATE void process_word(atom_t* atom)
+{
+    if (atom->type == ATOM_TYPE_RSTRING || atom->type == ATOM_TYPE_CSTRING) { return; }
+  
+    char* chp = atom->data.word;
+    operator_t op = operator(chp);
+
+    if (op)
+    {
+        atom->type = ATOM_TYPE_OPERATOR;
+        atom->data.op = op;
+    }
+    else if (*chp && strchr("+-*/%<>=!&|^~?:", *chp))
+    {
+        POST_ERROR("unsupported operator '%s'", chp);       // stays a WORD; the line is blocked by the error check
+    }
+    else
+    {
+        if (Is_Punctuation_Char(*chp))
+        {
+            atom->type = ATOM_TYPE_PUNCTUATION;
+            atom->flag = ATOM_FLAG_NONE;
+        }
+        else
+        {
+            command_t* cmd = Command_Find_Name(&Command_Array, atom->data.word);
+
+            if (cmd)
+            {
+                atom->type = ATOM_TYPE_COMMAND;
+                atom->flag = ATOM_FLAG_IS_POINTER;
+                atom->data.ptr = cmd;
+
+            }
+            else
+            {
+                variable_t* var = Var_Get(atom->data.word);
+
+                if (var)
+                {
+                    atom->type = ATOM_TYPE_VARIABLE;
+                    atom->flag = ATOM_FLAG_IS_POINTER;
+                    atom->data.ptr = var;
+                }
+                else
+                {
+                    atom->type = ATOM_TYPE_WORD;       // WORD (fallback)
+                }
+            }
+        }
+    }
+}
+
+
+PUBLIC void Atom_Promote(atom_t* atom)
+{
+    if (!atom) { return; }
+
+    // Only WORD atoms contain unpromoted text.
+    if (atom->type != ATOM_TYPE_WORD) { return; }
+
+    char* word = atom->data.word;
+    size_t len = strlen(word);
+
+    if (len == 0) { return; }
+
+    // ---------------------------------------------------------
+    // FLOAT: [sign] digits '.' digits
+    // Must be checked before processing the sign as an integer.
+    // ---------------------------------------------------------
+    if (check_float(word))
+    {
+        double value;
+
+        if (convert_float(word, &value))
+        {
+            atom->type = ATOM_TYPE_FLOAT;
+            atom->flag = ATOM_FLAG_NONE;
+            atom->data.f = value;
+        }
+        return;
+    }
+
+    char ch = word[0];
+    bool has_sign = (ch == '-' || ch == '+');
+    bool negative = (ch == '-');
+
+    const char* rest = has_sign ? word + 1 : word;
+
+    // ---------------------------------------------------------
+    // A standalone '+' or '-' is an operator.
+    // ---------------------------------------------------------
+    if (has_sign && *rest == '\0')
+    {
+        atom->type = ATOM_TYPE_OPERATOR;
+        atom->flag = ATOM_FLAG_NONE;
+        atom->data.op = negative ? OP_SUB : OP_ADD;
+        return;
+    }
+
+    // A sign followed by anything other than a digit is an operator word (+=, ->, ...).
+    if (has_sign && !isdigit((unsigned char)*rest))
+    {
+        process_word(atom);
+        return;
+    }
+
+    // ---------------------------------------------------------
+    // CHARACTER LITERAL: 'A'
+    // Store the byte AFTER setting the type and flag. Do not
+    // clear data.ui afterward, because it overlaps data.b.
+    // ---------------------------------------------------------
+    if (!has_sign &&
+        ch == '\'' &&
+        len == 3 &&
+        word[2] == '\'' &&
+        word[1] != '\'')
+    {
+        atom->type = ATOM_TYPE_BYTE;
+        atom->flag = ATOM_FLAG_IS_CHARACTER;
+        atom->data.b = (uint8_t)word[1];
+        return;
+    }
+
+    // ---------------------------------------------------------
+    // SIGNED INTEGER
+    // Supports decimal, hexadecimal and binary magnitudes.
+    // ---------------------------------------------------------
+    if (has_sign)
+    {
+        // Signed character literals are not supported.
+        if (*rest == '\'')
+        {
+            process_word(atom);
+            return;
+        }
+
+        uint32_t magnitude;
+        uint8_t format_flag;
+
+        if (!parse_unsigned_magnitude(rest, &magnitude, &format_flag))
+        {
+            process_word(atom);
+            return;
+        }
+
+        // INT32_MIN has a magnitude of INT32_MAX + 1.
+        // Positive signed values cannot exceed INT32_MAX.
+        const uint32_t limit = negative
+            ? (uint32_t)INT32_MAX + 1u
+            : (uint32_t)INT32_MAX;
+
+        if (magnitude > limit)
+        {
+            POST_ERROR("signed value too large!");
+            return;
+        }
+
+        atom->type = ATOM_TYPE_INT;
+        atom->flag = (atom_flag_t)format_flag;
+
+        if (negative)
+        {
+            // Avoid negating INT32_MIN or converting its magnitude
+            // to int32_t before the special case is handled.
+            if (magnitude == (uint32_t)INT32_MAX + 1u)
+            {
+                atom->data.i = INT32_MIN;
+            }
+            else
+            {
+                atom->data.i = -(int32_t)magnitude;
+            }
+        }
+        else
+        {
+            atom->data.i = (int32_t)magnitude;
+        }
+
+        return;
+    }
+
+    // ---------------------------------------------------------
+    // Unsigned zero is represented as BYTE.
+    // ---------------------------------------------------------
+    if (word[0] == '0' && word[1] == '\0')
+    {
+        atom->type = ATOM_TYPE_BYTE;
+        atom->flag = ATOM_FLAG_NONE;
+        atom->data.b = 0;
+        return;
+    }
+
+    // ---------------------------------------------------------
+    // UNSIGNED INTEGER
+    // Decimal, hexadecimal and binary.
+    // ---------------------------------------------------------
+    if (isdigit((unsigned char)ch))
+    {
+        uint32_t value;
+        uint8_t format_flag;
+
+        if (parse_unsigned_magnitude(word, &value, &format_flag))
+        {
+            atom->flag = (atom_flag_t)format_flag;
+            atom_set_val(atom, value);
+        }
+
+        return;
+    }
+
+    // ---------------------------------------------------------
+    // Not a numeric or character literal: operator, punctuation,
+    // command, variable, or ordinary word.
+    // ---------------------------------------------------------
+    process_word(atom);
+}
+
+// 
+
+// ============================================================================
+//  STRING OUTPUT
+// ============================================================================
+
+PRIVATE char* to_binary_trim(uint32_t v, char* buf)
+{
+    int pos = 0;
+    int started = 0;
+
+    for (int i = 31; i >= 0; i--)
+    {
+        if (v & (1u << i)) { started = 1; }
+
+        if (started) { buf[pos++] = (v & (1u << i)) ? '1' : '0'; }
+    }
+
+    if (!started) { buf[pos++] = '0'; }
+
+    buf[pos] = '\0';
+
+    return buf;
+}
+
+
+PUBLIC const char* Atom_TypeString(atom_t* atom)
+{
+    const char* result = "(?!?)";
+    atom_flag_t fmt = atom->flag & ATOM_FLAG_FORMAT_MASK;
+
+    switch (atom->type)
+    {
+        case ATOM_TYPE_BYTE:
+        {
+                 if (fmt == ATOM_FLAG_IS_BINARY)      { result = "(bin)";  }
+            else if (fmt == ATOM_FLAG_IS_CHARACTER)   { result = "(char)"; }
+            else if (fmt == ATOM_FLAG_IS_HEXIDECIMAL) { result = "(hex)";  }
+            else                                      { result = "(byte)"; }
+            break;
+        }
+        case ATOM_TYPE_INT:
+        {
+            // A signed value keeps its HEX/BIN flag (see ATOM_Promote), so
+            // this has to branch on flag the same way ATOM_toString does -
+            // otherwise the two disagree on the prefix for a signed
+            // hex/bin parameter.
+                 if (fmt == ATOM_FLAG_IS_BINARY)      { result = "(bin)"; }
+            else if (fmt == ATOM_FLAG_IS_HEXIDECIMAL) { result = "(hex)"; }
+            else                                      { result = "(int)"; }
+            break;
+        }
+        case ATOM_TYPE_UINT:
+        {
+                 if (fmt == ATOM_FLAG_IS_BINARY)      { result = "(ubin)"; }
+            else if (fmt == ATOM_FLAG_IS_HEXIDECIMAL) { result = "(uhex)"; }
+            else                                      { result = "(uint)"; }
+            break;
+        }
+        case ATOM_TYPE_FLOAT:     { result = "(float)"; break; }
+        case ATOM_TYPE_WORD:      { result = "(word)";  break; }
+        case ATOM_TYPE_BOOL:      { result = "(bool)";  break; }
+        case ATOM_TYPE_OPERATOR:  { result = "(op)";    break; }
+        case ATOM_TYPE_UNDEFINED: { result = "(undef)"; break; }
+        default:                  { result = "(?*?)";   break; }
+    }
+    return result;
+}
+
+
+
+PUBLIC void Atom_Dump(atom_t* atom, char** buffp, size_t* sizep)
+{
+    if (!atom || !buffp || !sizep || *sizep < 1) { return; }
+
+    atom_flag_t fmt = atom->flag & ATOM_FLAG_FORMAT_MASK;
+    size_t size = *sizep;
+    char* buff = *buffp;
+
+    *buff = 0;
+
+    switch (atom->type)
+    {
+        case ATOM_TYPE_UNDEFINED:
+        {
+            snprintf(buff, size, "<undefined>");
+            break;
+        }
+        case ATOM_TYPE_BOOL:
+        {
+            snprintf(buff, size, "<bool>%s", ATOM_VAL(atom, int32_t, i) ? "true" : "false");
+            break;
+        }
+        case ATOM_TYPE_OPERATOR:
+        {
+            snprintf(buff, size, "<op>'%s'", Operator_String(atom->data.op));
+            break;
+        }
+        case ATOM_TYPE_BYTE:
+        {
+            uint8_t val = ATOM_VAL(atom, uint8_t, b);
+
+            if (fmt == ATOM_FLAG_IS_BINARY) 
+            {
+                char bin[33];
+                snprintf(buff, size, "<bin>0b%s", to_binary_trim(val, bin));
+            }
+            else if (fmt == ATOM_FLAG_IS_CHARACTER) 
+            {
+                snprintf(buff, size, "<char>'%c'", val);
+            }
+            else if (fmt == ATOM_FLAG_IS_HEXIDECIMAL) 
+            {
+                snprintf(buff, size, "<hex>0x%X", (unsigned)val);
+            }
+            else 
+            {
+                snprintf(buff, size, "<byte>%u", val);
+            }
+            break;
+        }
+        case ATOM_TYPE_INT:
+        {
+            int32_t val = ATOM_VAL(atom, int32_t, i);
+
+            uint32_t mag = (val < 0) ? (uint32_t)(-(int64_t)val) : (uint32_t)val;
+            const char* sign = (val < 0) ? "-" : "";
+
+            if (fmt == ATOM_FLAG_IS_BINARY) 
+            {
+                char bin[33];
+                snprintf(buff, size, "<bin>%s0b%s", sign, to_binary_trim(mag, bin));
+            }
+            else if (fmt == ATOM_FLAG_IS_HEXIDECIMAL) 
+            {
+                snprintf(buff, size, "<hex>%s0x%X", sign, (unsigned)mag);
+            }
+            else { snprintf(buff, size, "<int>%" PRId32 "", val); }
+            break;
+        }
+        case ATOM_TYPE_UINT:
+        {
+            uint32_t val = ATOM_VAL(atom, uint32_t, ui);
+
+            if (fmt == ATOM_FLAG_IS_BINARY) 
+            {
+                char bin[33];
+                snprintf(buff, size, "<ubin>0b%s", to_binary_trim(val, bin));
+            }
+            else if (fmt == ATOM_FLAG_IS_HEXIDECIMAL) 
+            {
+                snprintf(buff, size, "<uhex>0x%X", (unsigned)val);
+            }
+            else { snprintf(buff, size, "<uint>%u", (unsigned)val); }
+            break;
+        }
+        case ATOM_TYPE_FLOAT:
+        {
+            FLOAT_TYPE val = ATOM_VAL(atom, FLOAT_TYPE, f);
+
+            snprintf(buff, size, "<float>%f", val);
+            break;
+        }
+        case ATOM_TYPE_WORD:
+        {
+            snprintf(buff, size, "<word>\"%s\"", atom->data.word);
+            break;
+        }
+        case ATOM_TYPE_COMMAND:
+        {
+            volatile command_t* cmd = atom->data.ptr;
+            if (cmd) { snprintf(buff, size, "<cmd>%s", cmd->name); }
+            else     { snprintf(buff, size, "<cmd>UNDEF"); }
+            break;
+        }
+        case ATOM_TYPE_VARIABLE:
+        {
+            volatile variable_t* var = atom->data.ptr;
+            if (var) { snprintf(buff, size, "<var>%s", var->name); }
+            else     { snprintf(buff, size, "<var>UNDEF"); }
+            break;
+        }
+        case ATOM_TYPE_CSTRING:
+        {
+            volatile const char* str = atom->data.ptr;
+            if (str) { snprintf(buff, size, "<cstr>\"%s\"", str); }
+            break;
+        }
+        case ATOM_TYPE_RSTRING:
+        {
+            if (atom->data.rptr)
+            {
+                const char* str = RLINK_PTR(atom, atom->data.rptr);
+                if (str) { snprintf(buff, size, "<rstr>\"%s\"", str); }
+                else     { snprintf(buff, size, "<rstr>\"???\""); }
+            }
+            break;
+        }
+        case ATOM_TYPE_PUNCTUATION:
+        {
+            snprintf(buff, size, "<punct>'%s'", atom->data.word);
+            break;
+        }
+        default: { snprintf(buff, size, "<undefined>%d", atom->type); break; }
+    }
+    size_t len = strlen(buff);
+
+    *buffp = buff + len;
+    *sizep = size - len;
+}
+
+
+PUBLIC void Atom_Promote_List(atom_t* atom)
+{
+    while (atom && !(atom->type == ATOM_TYPE_WORD && !atom->data.word[0]))
+    {
+        Atom_Promote(atom);
+
+        if (atom->link) { atom = RLINK_PTR(atom, atom->link); }
+        else            { break; }
+    }
+}
+
+
+PUBLIC void Atom_Dump_List(atom_t* atom, char** buffp, size_t* sizep)
+{
+    if (buffp && sizep && *sizep >= 1)
+    {
+        while (atom && !(atom->type == ATOM_TYPE_WORD && !atom->data.word[0]))
+        {
+            Atom_Dump(atom, buffp, sizep);
+
+            if (*sizep > 1)
+            {
+                **buffp = '\n';
+                (*buffp)++;
+                (*sizep)--;
+            }
+
+            if (atom->link) { atom = RLINK_PTR(atom, atom->link); }
+            else            { break; }
+        }
+    }
+}
+
+
+// End of file: atom.c
+// File: balloc.c
+
+#include "common.h"
+#include "balloc.h"
+
+#include <string.h>
+
+//#include <hardware/structs/xip.h>
+
+#include "psram.h"
+
+
+typedef struct balloc
+{
+    bool reserved;      // When true all unused is reserved.
+
+    uint8_t* base;      // Pointer to the base of the buffer
+    uint8_t* next;      // Pointer to the next free memory location
+    
+    size_t size;        // Total size of empty buffer
+    size_t room_left;   // Remaining bytes available
+
+} balloc_t;
+
+
+PUBLIC void Balloc_Clear(balloc_h bh)
+{
+    if (bh)
+    {
+        balloc_t* bp = bh;
+        bp->next = bp->base;
+        bp->room_left = bp->size;
+        bp->reserved = false;
+    }
+}
+
+
+PUBLIC balloc_h Balloc_Init(uint8_t* base, size_t size)
+{
+    balloc_t* bp = NULL;
+
+    if (PSRAM_Ready && Is_Psram_Ptr(base) && size > sizeof(balloc_t))
+    {
+        bp = (balloc_t*)base;
+        bp->next = bp->base = base + sizeof(balloc_t);
+        bp->room_left = bp->size = size - sizeof(balloc_t);
+        bp->reserved = false;
+    }
+    return (void*)bp;
+}
+
+
+PUBLIC void* Balloc(balloc_h bh, size_t size)
+{
+    if (!bh || size == 0)
+        return NULL;
+
+    balloc_t* bp = (balloc_t*)bh;
+
+    if (bp->reserved)
+        return NULL;
+
+    // Required alignment (you can change this)
+    const size_t ALIGN = 8;   // 8‑byte alignment is safe for RP2350
+
+    uintptr_t raw = (uintptr_t)bp->next;
+    uintptr_t aligned = (raw + (ALIGN - 1)) & ~(ALIGN - 1);
+
+    size_t padding = aligned - raw;
+
+    // Check total required space
+    if (padding + size > bp->room_left)
+        return NULL;
+
+    // Apply alignment
+    bp->next = (uint8_t*)aligned;
+    bp->room_left -= padding;
+
+    // Allocate
+    void* ptr = bp->next;
+    bp->next += size;
+    bp->room_left -= size;
+
+    return ptr;
+}
+// 
+
+PUBLIC void* Ballocz(balloc_h bp, size_t size)
+{
+    uint8_t* ptr = Balloc(bp, size);
+
+    if (ptr) { memset(ptr, 0, size); }
+
+    return ptr;
+}
+
+
+PUBLIC void* Balloc_Base(balloc_h bh)
+{
+    return bh ? ((balloc_t*)bh)->base : NULL;
+}
+
+
+PUBLIC bool Balloc_Reserve(balloc_h bh)
+{
+    bool result = false;
+
+    if (bh)
+    {
+        balloc_t* bp = bh;
+
+        if (!bp->reserved)
+        {
+            bp->reserved = true;
+            result = true;
+        }
+    }
+    return result;
+}
+
+
+PUBLIC void Balloc_Release(balloc_h bh)
+{
+    if (bh)
+    {
+        balloc_t* bp = bh;
+        bp->reserved = false;
+    }
+}
+
+
+PUBLIC void* Balloc_Top(balloc_h bh)
+{
+    void* result = NULL;
+
+    if (bh)
+    {
+        balloc_t* bp = bh;
+        if (bp->reserved) { result = bp->next; }
+    }
+    return result;
+}
+
+
+PUBLIC size_t Balloc_Left(balloc_h bh)
+{
+    size_t result = 0;
+
+    if (bh)
+    {
+        balloc_t* bp = bh;
+        if (bp->reserved) { result = bp->room_left; }
+    }
+    return result;
+}
+
+// End of file: balloc.c
+
+// File: command.c
+
+#include "common.h"
+#include "command.h"
+
+#include <strings.h>
+
+
+PUBLIC command_t* Command_Find_Code(command_array_t* commands, command_code_t code)
+{
+    command_t* cmd = commands->command;
+    int count = commands->count;
+
+    while (count--)
+    {
+        if (cmd->code == code) { return cmd; }  // Return the command.
+        ++cmd;   // Next record
+    }
+
+    return NULL;  // No match found
+}
+
+
+PUBLIC command_t* Command_Find_Name(command_array_t* commands, const char* name)
+{
+    command_t* cmd = commands->command;
+    int count = commands->count;
+
+    while (count--)
+    {
+        if (strcasecmp(name, cmd->name) == 0) { return cmd; }  // Return the matcher_item
+        ++cmd;   // Next match record
+    }
+
+    return NULL;  // No match found
+}
+
+
+PUBLIC void Command_Run(command_t* cmd, size_t num_params, atom_t* params)
+{
+    if (cmd && cmd->function)
+    {
+        Command_Function command_func = cmd->function;
+        command_func(cmd, num_params, params);  // Call the associated function for the matched command
+    }
+}
+
+
+// EndFile: command.c
+// File: error.c
+
+#include "common.h"
+#include "error.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "shell.h"
+
+// Todo: No reentrancy/thread-safety guards on the shared globals (Error_Table, Error_BPtr, etc.)
+
+PRIVATE size_t Error_Buff_Size = 0;
+
+PRIVATE char* Error_Buff = NULL;
+
+PRIVATE size_t Error_Buff_Free = 0;
+PRIVATE char* Error_BPtr = NULL;
+
+PRIVATE char* Error_Table[MAX_ERROR_LINES] = {0};
+
+PUBLIC size_t Error_Count = 0;
+
+
+PUBLIC void Error_Clear(void)
+{
+    if (Error_Buff) { *Error_Buff = 0; }
+
+    Error_BPtr = Error_Buff;
+    Error_Buff_Free = Error_Buff_Size;
+
+    Error_Count = 0;
+
+    for (int i=0; i < MAX_ERROR_LINES; ++i)
+    {
+        Error_Table[i] = NULL;
+    }
+}
+
+
+PUBLIC void Error_Set_Buffer(char* buff, size_t buff_size)
+{
+    Error_Buff_Size = buff_size;
+    Error_Buff = buff;
+    Error_Clear();
+}
+
+
+PUBLIC bool Error_Posted(void)
+{
+    return Error_Count > 0;
+}
+
+
+PUBLIC bool Error_Get_Error_Line(size_t n, char**error_line)
+{
+    bool result = false;
+
+    if (n < Error_Count)
+    {
+        *error_line = Error_Table[n];
+        result = true;
+    }
+
+    return result;
+}
+
+
+PUBLIC uint32_t Error_Serial = 0;
+
+
+PUBLIC void Error_Post(const char* fmt, ...)
+{
+    char msg[MAX_ERROR_SIZE];
+
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(msg, sizeof(msg), fmt, args);
+    va_end(args);
+
+    ++Error_Serial;                         // Count it even if it can't be stored.
+
+    size_t len = strlen(msg) + 1;           // Including the null.
+
+    if (len == 1) { return; }               // Empty message: ignore.
+
+    printf("%s\n", msg);
+
+    if (!Error_Buff || Error_Buff_Size < 2) { return; }     // No buffer configured: console only.
+
+    if (len > Error_Buff_Size)              // Message can never fit: truncate it.
+    {
+        len = Error_Buff_Size;
+        msg[len - 1] = 0;
+    }
+
+    if (len > Error_Buff_Free || Error_Count >= MAX_ERROR_LINES)
+    {
+        printf("!!!! Error buffer full: flushing !!!!\n");
+
+        Error_Dump(":::Emptying error buffers:::\n");
+        Error_Clear();                      // Now Error_Buff_Free == Error_Buff_Size >= len.
+    }
+
+    memcpy(Error_BPtr, msg, len);
+    Error_Table[Error_Count++] = Error_BPtr;
+
+    Error_BPtr += len;
+    Error_Buff_Free -= len;
+}
+
+
+PUBLIC void Error_Dump(char* message)
+{
+    bool is_first = true;
+    int n = 0;
+    char* error_line;
+
+    while (Error_Get_Error_Line(n, &error_line))
+    {
+        if (is_first)
+        {
+            is_first = false;
+            Post_Output("*** ", 4);
+            Post_Output(message, strlen(message));
+            printf("%s\n", message);
+        }
+
+        Post_Output(error_line, strlen(error_line));
+        printf("*** Error[%d]: %s\n", n, error_line);
+        Post_Output("\n", 1);
+        ++n;
+    }
+}
+
+
+// End of file: error.c
+// File: evaluator.c
+//
+
+#include "common.h"
+#include "evaluator.h"
+
+#include <string.h>
+
+#include "parser.h"
+#include "atom.h"
+#include "balloc.h"
+#include "command.h"
+#include "variables.h"
+#include "error.h"
+
+
+typedef struct
+{
+    balloc_h heap;
+
+} eval_context_t;
+
+
+// Allocate a new (zeroed, UNDEFINED) atom on the eval heap.
+PRIVATE atom_t *eval_new_atom(eval_context_t *E)
+{
+    atom_t *a = Balloc(E->heap, sizeof(atom_t));
+    if (!a)
+    {
+        POST_ERROR("Out of memory (eval atom)");
+        return NULL;
+    }
+    Atom_Zap(a);
+    return a;
+}
+
+
+// Copy an atom.  Atom_Copy alone is not enough:
+//   - 'link' must not be carried over.
+//   - an RSTRING offset is relative to the atom's own address, so it must be
+//     re-based for the new location.
+//   - when 'persistent' is set (the copy outlives this line's heap, e.g. a
+//     variable) a string is moved to long-lived storage as a CSTRING.
+//     NOTE: there is no free API, so reassigning a string variable leaks.
+PRIVATE bool eval_copy_atom(atom_t *dst, const atom_t *src, bool persistent)
+{
+    Atom_Copy(dst, (atom_t *)src);
+    dst->link = 0;
+
+    if (src->type == ATOM_TYPE_RSTRING)
+    {
+        const char *s = RLINK_PTR(src, src->data.rptr);
+
+        if (persistent)
+        {
+            size_t len = strlen(s) + 1;
+            char *copy = Balloc(PSRAM_Balloc, len);
+
+            if (!copy)
+            {
+                POST_ERROR("Out of memory (string copy)");
+                return false;
+            }
+
+            memcpy(copy, s, len);
+            dst->type = ATOM_TYPE_CSTRING;
+            dst->flag = ATOM_FLAG_NONE;
+            dst->data.ptr = copy;
+        }
+        else
+        {
+            dst->data.rptr = PTR_RLINK(dst, s);
+        }
+    }
+    return true;
+}
+
+
+// Dereference variables to their value atom.  Commands are not evaluated here.
+// Plain (non-pointer) snapshot of a value atom; reads a live variable once.
+PRIVATE atom_t *eval_value(eval_context_t *E, const atom_t *a)
+{
+    if (!a) return NULL;
+    if (!(a->flag & ATOM_FLAG_IS_POINTER) || a->type == ATOM_TYPE_COMMAND) return (atom_t *)a;
+
+    atom_t *v = eval_new_atom(E);
+    if (!v) return NULL;
+
+    v->type = a->type;
+    v->flag = a->flag & ATOM_FLAG_FORMAT_MASK;
+
+    switch (a->type)
+    {
+        case ATOM_TYPE_BYTE:  v->data.b  = *(volatile uint8_t    *)a->data.ptr; break;
+        case ATOM_TYPE_BOOL:
+        case ATOM_TYPE_INT:   v->data.i  = *(volatile int32_t    *)a->data.ptr; break;
+        case ATOM_TYPE_UINT:  v->data.ui = *(volatile uint32_t   *)a->data.ptr; break;
+        case ATOM_TYPE_FLOAT: v->data.f  = *(volatile FLOAT_TYPE *)a->data.ptr; break;
+        default:
+            POST_ERROR("can't read pointer of this type");
+            return NULL;
+    }
+    return v;
+}
+
+
+// Dereference variables (and same-line WORDs that became variables) to a value.
+PRIVATE atom_t *eval_resolve_atom(eval_context_t *E, const atom_t *a)
+{
+    if (!a) return NULL;
+
+    if (a->type == ATOM_TYPE_WORD)              // e.g. "x = 1; x + 1"
+    {
+        variable_t *v = Var_Get(a->data.word);
+        if (v) return eval_value(E, &v->atom);
+    }
+    else if (a->type == ATOM_TYPE_VARIABLE)
+    {
+        variable_t *var = (variable_t *)a->data.ptr;
+
+        if (!var) { POST_ERROR("Variable is NULL"); return NULL; }
+
+        return eval_value(E, &var->atom);
+    }
+    return (atom_t *)a;
+}
+
+
+// Numeric helpers: coerce to double for mixed arithmetic.
+// (A NULL atom is a failure that was already reported: stay quiet.)
+PRIVATE bool eval_to_double(const atom_t *atom, double *out)
+{
+    if (!atom || !out) return false;
+
+    switch (atom->type)
+    {
+        case ATOM_TYPE_BOOL:  *out = (double)ATOM_VAL(atom, int32_t,     i);  break;
+        case ATOM_TYPE_INT:   *out = (double)ATOM_VAL(atom, int32_t,     i);  break;
+        case ATOM_TYPE_UINT:  *out = (double)ATOM_VAL(atom, uint32_t,    ui); break;
+        case ATOM_TYPE_BYTE:  *out = (double)ATOM_VAL(atom, uint8_t,     b);  break;
+        case ATOM_TYPE_FLOAT: *out = (double)ATOM_VAL(atom, FLOAT_TYPE,  f);  break;
+        default:
+        {
+            POST_ERROR("Non-numeric atom in arithmetic");
+            return false;
+        }
+    }
+    return true;
+}
+
+// Create a numeric result atom from double (prefers INT when exact).
+PRIVATE atom_t *eval_from_double(eval_context_t *E, double v)
+{
+    atom_t *a = eval_new_atom(E);
+    if (!a) return NULL;
+
+    // Try to store as INT if it is an exact integer and fits.
+    if (v >= (double)INT32_MIN && v <= (double)INT32_MAX)
+    {
+        double r = (double)(int32_t)v;
+        if (r == v)
+        {
+            a->type = ATOM_TYPE_INT;
+            a->data.i = (int32_t)v;
+            return a;
+        }
+    }
+
+    a->type = ATOM_TYPE_FLOAT;
+    a->data.f = (FLOAT_TYPE)v;
+    return a;
+}
+
+
+// Integer helpers.  BYTE is what small literals are, so it is always accepted.
+PRIVATE bool eval_to_u32(const atom_t *atom, uint32_t *out)
+{
+    if (!atom || !out) return false;
+
+    switch (atom->type)
+    {
+        case ATOM_TYPE_BOOL: *out = (uint32_t)ATOM_VAL(atom, int32_t, i);  break;
+        case ATOM_TYPE_BYTE: *out = (uint32_t)ATOM_VAL(atom, uint8_t,  b);  break;
+        case ATOM_TYPE_UINT: *out = (uint32_t)ATOM_VAL(atom, uint32_t, ui); break;
+        case ATOM_TYPE_INT:  *out = (uint32_t)ATOM_VAL(atom, int32_t,  i);  break;
+        default:
+        {
+            POST_ERROR("integer operand required");
+            return false;
+        }
+    }
+    return true;
+}
+
+
+PRIVATE bool eval_to_i64(const atom_t *atom, int64_t *out)
+{
+    if (!atom || !out) return false;
+
+    switch (atom->type)
+    {
+        case ATOM_TYPE_BOOL: *out = (int64_t)ATOM_VAL(atom, int32_t, i);  break;
+        case ATOM_TYPE_BYTE: *out = (int64_t)ATOM_VAL(atom, uint8_t,  b);  break;
+        case ATOM_TYPE_UINT: *out = (int64_t)ATOM_VAL(atom, uint32_t, ui); break;
+        case ATOM_TYPE_INT:  *out = (int64_t)ATOM_VAL(atom, int32_t,  i);  break;
+        default:
+        {
+            POST_ERROR("integer operand required");
+            return false;
+        }
+    }
+    return true;
+}
+
+
+// INT if it fits, else UINT if it fits, else FLOAT.
+PRIVATE atom_t *eval_from_i64(eval_context_t *E, int64_t v)
+{
+    if (v >= INT32_MIN && v <= INT32_MAX)
+    {
+        atom_t *a = eval_new_atom(E);
+        if (a) { a->type = ATOM_TYPE_INT; a->data.i = (int32_t)v; }
+        return a;
+    }
+    if (v >= 0 && v <= (int64_t)UINT32_MAX)
+    {
+        atom_t *a = eval_new_atom(E);
+        if (a) { a->type = ATOM_TYPE_UINT; a->data.ui = (uint32_t)v; }
+        return a;
+    }
+    return eval_from_double(E, (double)v);
+}
+
+
+PRIVATE bool eval_store_through(const atom_t *dst, const atom_t *src)
+{
+    volatile void *p = dst->data.ptr;
+
+    switch (dst->type)
+    {
+        case ATOM_TYPE_BYTE:  { uint32_t u; if (!eval_to_u32(src, &u))    return false; *(volatile uint8_t  *)p = (uint8_t)u;  return true; }
+        case ATOM_TYPE_UINT:  { uint32_t u; if (!eval_to_u32(src, &u))    return false; *(volatile uint32_t *)p = u;           return true; }
+        case ATOM_TYPE_INT:   { int64_t  i; if (!eval_to_i64(src, &i))    return false; *(volatile int32_t  *)p = (int32_t)i;  return true; }
+        case ATOM_TYPE_FLOAT: { double   d; if (!eval_to_double(src, &d)) return false; *(volatile FLOAT_TYPE *)p = d;         return true; }
+        default: POST_ERROR("can't assign through pointer"); return false;
+    }
+}
+
+// Boolean helper: treat non-zero as true.
+PRIVATE bool eval_to_bool(const atom_t *a)
+{
+    if (!a) return false;
+
+    switch (a->type)
+    {
+        case ATOM_TYPE_BOOL:  return ATOM_VAL(a, int32_t,    i)  != 0;
+        case ATOM_TYPE_INT:   return ATOM_VAL(a, int32_t,    i)  != 0;
+        case ATOM_TYPE_UINT:  return ATOM_VAL(a, uint32_t,   ui) != 0;
+        case ATOM_TYPE_BYTE:  return ATOM_VAL(a, uint8_t,    b)  != 0;
+        case ATOM_TYPE_FLOAT: return ATOM_VAL(a, FLOAT_TYPE, f)  != 0.0;
+        default:              return false;
+    }
+}
+
+
+PRIVATE atom_t *eval_bool(eval_context_t *E, bool b)
+{
+    atom_t *r = eval_new_atom(E);
+    if (r) { r->type = ATOM_TYPE_BOOL; r->data.i = b ? 1 : 0; }
+    return r;
+}
+
+
+// -----------------------------------------------------------------------------
+// Forward declaration
+// -----------------------------------------------------------------------------
+PRIVATE atom_t *eval_expr(eval_context_t *E, const expression_t *expr);
+
+
+// Evaluate a child that may be an atom_t* or an expression_t*.
+// (Both structs start with magic_t.)
+PRIVATE atom_t *eval_child(eval_context_t *E, const atom_t *child)
+{
+    if (!child) return NULL;
+
+    if (*(const magic_t *)child == EXPR_MAGIC)
+    {
+        return eval_expr(E, (const expression_t *)child);
+    }
+    return eval_resolve_atom(E, child);
+}
+
+
+// -----------------------------------------------------------------------------
+// Unary operators (operand already evaluated)
+// -----------------------------------------------------------------------------
+PRIVATE atom_t *eval_unary(eval_context_t *E, operator_t op, const atom_t *rhs)
+{
+    switch (op)
+    {
+        case OP_SUB:                // parser's unary minus
+        case OP_NEG:
+        case OP_POS:
+        {
+            double v;
+            if (!eval_to_double(rhs, &v)) return NULL;
+
+            if (op != OP_POS) v = -v;
+
+            return eval_from_double(E, v);
+        }
+
+        case OP_NOT:
+            return eval_bool(E, !eval_to_bool(rhs));
+
+        case OP_BITNOT:
+        {
+            uint32_t u;
+            if (!eval_to_u32(rhs, &u)) return NULL;
+
+            atom_t *r = eval_new_atom(E);
+            if (!r) return NULL;
+
+            if (rhs->type == ATOM_TYPE_INT) { r->type = ATOM_TYPE_INT;  r->data.i  = ~u; }
+            else                            { r->type = ATOM_TYPE_UINT; r->data.ui = ~u; }
+            return r;
+        }
+
+        default:
+            POST_ERROR("unsupported unary operator %d", op);
+            return NULL;
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// Binary operators (both operands already evaluated)
+// -----------------------------------------------------------------------------
+PRIVATE atom_t *eval_binary(eval_context_t *E, operator_t op, const atom_t *lhs, const atom_t *rhs)
+{
+    switch (op)
+    {
+        // Arithmetic
+        case OP_ADD:
+        case OP_SUB:
+        case OP_MUL:
+        case OP_DIV:
+        {
+            double lv, rv;
+            if (!eval_to_double(lhs, &lv)) return NULL;
+            if (!eval_to_double(rhs, &rv)) return NULL;
+
+            double r = 0.0;
+
+            switch (op)
+            {
+                case OP_ADD: r = lv + rv; break;
+                case OP_SUB: r = lv - rv; break;
+                case OP_MUL: r = lv * rv; break;
+                default:
+                    if (rv == 0.0)
+                    {
+                        POST_ERROR("divide by zero");
+                        return NULL;
+                    }
+                    r = lv / rv;
+                    break;
+            }
+
+            return eval_from_double(E, r);
+        }
+
+        case OP_MOD:
+        {
+            int64_t lv, rv;
+            if (!eval_to_i64(lhs, &lv)) return NULL;
+            if (!eval_to_i64(rhs, &rv)) return NULL;
+
+            if (rv == 0)
+            {
+                POST_ERROR("modulo by zero");
+                return NULL;
+            }
+            return eval_from_i64(E, lv % rv);       // 64-bit: INT32_MIN % -1 is safe
+        }
+
+        case OP_SHL:
+        case OP_SHR:
+        {
+            uint32_t v, s;
+            if (!eval_to_u32(lhs, &v)) return NULL;
+            if (!eval_to_u32(rhs, &s)) return NULL;
+
+            if (s >= 32)
+            {
+                POST_ERROR("shift count out of range");
+                return NULL;
+            }
+
+            atom_t *r = eval_new_atom(E);
+            if (!r) return NULL;
+
+            r->type = ATOM_TYPE_UINT;
+            r->data.ui = (op == OP_SHL) ? (v << s) : (v >> s);
+            return r;
+        }
+
+        // Relational
+        case OP_LT:
+        case OP_LE:
+        case OP_GT:
+        case OP_GE:
+        case OP_EQ:
+        case OP_NE:
+        {
+            double lv, rv;
+            if (!eval_to_double(lhs, &lv)) return NULL;
+            if (!eval_to_double(rhs, &rv)) return NULL;
+
+            bool b = false;
+
+            switch (op)
+            {
+                case OP_LT: b = (lv <  rv); break;
+                case OP_LE: b = (lv <= rv); break;
+                case OP_GT: b = (lv >  rv); break;
+                case OP_GE: b = (lv >= rv); break;
+                case OP_EQ: b = (lv == rv); break;
+                default:    b = (lv != rv); break;
+            }
+            return eval_bool(E, b);
+        }
+
+        case OP_AND:
+        case OP_XOR:
+        case OP_OR:
+        {
+            uint32_t lv, rv;
+            if (!eval_to_u32(lhs, &lv)) return NULL;
+            if (!eval_to_u32(rhs, &rv)) return NULL;
+
+            atom_t *r = eval_new_atom(E);
+            if (!r) return NULL;
+
+            r->type = ATOM_TYPE_UINT;
+
+            switch (op)
+            {
+                case OP_AND: r->data.ui = lv & rv; break;
+                case OP_XOR: r->data.ui = lv ^ rv; break;
+                default:     r->data.ui = lv | rv; break;
+            }
+            return r;
+        }
+
+        default:
+            POST_ERROR("unsupported operator %d", op);
+            return NULL;
+    }
+}
+
+
+PRIVATE bool is_assign_op(operator_t op)
+{
+    switch (op)
+    {
+        case OP_ASSIGN:
+        case OP_ADD_ASSIGN: case OP_SUB_ASSIGN: case OP_MUL_ASSIGN:
+        case OP_DIV_ASSIGN: case OP_MOD_ASSIGN:
+        case OP_SHL_ASSIGN: case OP_SHR_ASSIGN:
+        case OP_AND_ASSIGN: case OP_XOR_ASSIGN: case OP_OR_ASSIGN:
+            return true;
+
+        default: return false;
+    }
+}
+
+
+PRIVATE operator_t compound_base_op(operator_t op)
+{
+    switch (op)
+    {
+        case OP_ADD_ASSIGN: return OP_ADD;
+        case OP_SUB_ASSIGN: return OP_SUB;
+        case OP_MUL_ASSIGN: return OP_MUL;
+        case OP_DIV_ASSIGN: return OP_DIV;
+        case OP_MOD_ASSIGN: return OP_MOD;
+        case OP_SHL_ASSIGN: return OP_SHL;
+        case OP_SHR_ASSIGN: return OP_SHR;
+        case OP_AND_ASSIGN: return OP_AND;
+        case OP_XOR_ASSIGN: return OP_XOR;
+        case OP_OR_ASSIGN:  return OP_OR;
+        default:            return OP_UNKNOWN;
+    }
+}
+
+
+// Assignment: lhs is an existing VARIABLE, or an undefined WORD (creates it).
+// The lhs is never evaluated as a value; the rhs is evaluated once.
+PRIVATE atom_t *eval_assign(eval_context_t *E, const expression_t *expr)
+{
+    const atom_t *target = expr->lhs;
+
+    if (!target || (target->type != ATOM_TYPE_VARIABLE && target->type != ATOM_TYPE_WORD))
+    {
+        POST_ERROR("assignment requires variable lhs");
+        return NULL;
+    }
+
+    variable_t *var = NULL;
+
+    if (target->type == ATOM_TYPE_VARIABLE)
+    {
+        var = (variable_t *)target->data.ptr;
+
+        if (!var)
+        {
+            POST_ERROR("NULL variable in assignment");
+            return NULL;
+        }
+    }
+
+    if (var && (var->atom.flag & ATOM_FLAG_IS_READONLY))
+    {
+        POST_ERROR("variable is read-only");
+        return NULL;
+    }
+
+    atom_t *src = eval_child(E, expr->rhs);
+    if (!src) return NULL;
+
+    if (expr->op != OP_ASSIGN)
+    {
+        if (!var)
+        {
+            POST_ERROR("compound assignment to undefined variable");
+            return NULL;
+        }
+
+        atom_t *cur = eval_value(E, &var->atom);
+        if (!cur) return NULL;
+
+        src = eval_binary(E, compound_base_op(expr->op), cur, src);
+        if (!src) return NULL;
+    }
+
+    if (var && (var->atom.flag & ATOM_FLAG_IS_POINTER))     // live variable: write the target
+    {
+        if (!eval_store_through(&var->atom, src)) return NULL;
+        return eval_value(E, &var->atom);
+    }
+
+    atom_t value;
+    if (!eval_copy_atom(&value, src, true)) return NULL;
+
+    if (var)
+    {
+        Atom_Copy(&var->atom, &value);
+        return &var->atom;
+    }
+
+    Var_Set(target->data.word, &value);             // creates the variable
+    var = Var_Get(target->data.word);
+
+    if (!var)
+    {
+        POST_ERROR("can't create variable '%s'", target->data.word);
+        return NULL;
+    }
+    return &var->atom;
+}
+
+
+// Logical && and || with short-circuit evaluation.
+PRIVATE atom_t *eval_logical(eval_context_t *E, const expression_t *expr)
+{
+    atom_t *lhs = eval_child(E, expr->lhs);
+    if (!lhs) return NULL;
+
+    bool lb = eval_to_bool(lhs);
+
+    if (expr->op == OP_LAND && !lb) return eval_bool(E, false);
+    if (expr->op == OP_LOR  &&  lb) return eval_bool(E, true);
+
+    atom_t *rhs = eval_child(E, expr->rhs);
+    if (!rhs) return NULL;
+
+    return eval_bool(E, eval_to_bool(rhs));
+}
+
+
+// -----------------------------------------------------------------------------
+// Command expression: lhs = command atom, args = expr_list_t*
+// -----------------------------------------------------------------------------
+PRIVATE atom_t *eval_command(eval_context_t *E, const expression_t *expr)
+{
+    const atom_t *cmd_atom = expr->lhs;
+
+    if (!cmd_atom || cmd_atom->type != ATOM_TYPE_COMMAND)
+    {
+        POST_ERROR("command expression without command atom");
+        return NULL;
+    }
+
+    command_t *cmd = (command_t *)cmd_atom->data.ptr;
+
+    if (!cmd)
+    {
+        POST_ERROR("NULL command pointer");
+        return NULL;
+    }
+
+    size_t count = 0;
+    for (const expr_list_t *arg = expr->args; arg; arg = arg->next)
+        ++count;
+
+    atom_t *params = NULL;
+
+    if (count)
+    {
+        params = Balloc(E->heap, sizeof(atom_t) * count);
+
+        if (!params)
+        {
+            POST_ERROR("Out of memory (command params)");
+            return NULL;
+        }
+    }
+
+    size_t idx = 0;
+    for (const expr_list_t *arg = expr->args; arg; arg = arg->next, ++idx)
+    {
+        atom_t *val = eval_child(E, (const atom_t *)arg->expr);     // may be a bare atom
+
+        if (!val)
+        {
+            POST_ERROR("command arg failed");
+            return NULL;
+        }
+
+        if (!eval_copy_atom(&params[idx], val, false)) return NULL;
+    }
+
+    Command_Run(cmd, count, params);
+
+    return eval_new_atom(E);        // commands have no value: UNDEFINED atom
+}
+
+
+// -----------------------------------------------------------------------------
+// Core expression evaluator
+// -----------------------------------------------------------------------------
+PRIVATE atom_t *eval_expr(eval_context_t *E, const expression_t *expr)
+{
+    if (!expr)
+    {
+        POST_ERROR("null expression");
+        return NULL;
+    }
+
+    operator_t op = expr->op;
+
+    if (op == OP_COMMAND) return eval_command(E, expr);
+
+    if (is_assign_op(op))              return eval_assign(E, expr);
+    if (op == OP_LAND || op == OP_LOR) return eval_logical(E, expr);
+
+    if (!expr->lhs)                     // unary: rhs holds the operand
+    {
+        atom_t *rhs = eval_child(E, expr->rhs);
+
+        if (!rhs)
+        {
+            if (!expr->rhs) POST_ERROR("unary operator missing operand");
+            return NULL;                // otherwise the failed child already reported
+        }
+        return eval_unary(E, op, rhs);
+    }
+
+    if (!expr->rhs)
+    {
+        POST_ERROR("binary operator missing operand");
+        return NULL;
+    }
+
+    atom_t *lhs = eval_child(E, expr->lhs);
+    if (!lhs) return NULL;
+
+    atom_t *rhs = eval_child(E, expr->rhs);
+    if (!rhs) return NULL;
+
+    return eval_binary(E, op, lhs, rhs);
+}
+
+
+// -----------------------------------------------------------------------------
+// Public API
+// -----------------------------------------------------------------------------
+
+PUBLIC atom_t *Eval_Expression(balloc_h heap, const expression_t *expr)
+{
+    eval_context_t E = { .heap = heap };
+    return eval_child(&E, (const atom_t *)expr);        // may be a bare atom
+}
+
+
+PUBLIC atom_t* Eval_Expr_List(balloc_h heap, const expr_list_t *list)
+{
+    eval_context_t E = { .heap = heap };
+    atom_t* last = NULL;
+
+    while (list)
+    {
+        last = eval_child(&E, (const atom_t *)list->expr);
+
+        if (!last) return NULL;                         // stop at first failure
+
+        list = list->next;
+    }
+    return last;    // value of the last expression
+}
+
+// End of file: evaluator.c
+// File: hashtab.c
+// Open-addressed string hash table with tombstones and value-preserving resize.
+// Slot 0 is reserved so Hash__Lookup() can continue to use 0 as "not found".
+
+#include "common.h"
+#include "hashtab.h"
+
+#include <limits.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MIN_NAMES 32u
+#define LOAD_NUMERATOR 3u
+#define LOAD_DENOMINATOR 4u
+
+/* NAME is a signed short, so every valid slot index must fit in NAME. */
+#define MAX_CAPACITY ((size_t)SHRT_MAX + 1u)
+
+PRIVATE size_t hash_str(const char *s)
+{
+    size_t h = (size_t)146527u;
+
+    while (*s != '\0')
+    {
+        h = (h * (size_t)33u) ^ (unsigned char)*s++;
+    }
+
+    return h;
+}
+
+/* Return the first usable slot for this key, or 0 if the table has no room. */
+PRIVATE NAME ht_insert_owned(hash_table_t *ht, char *key, void *value)
+{
+    const size_t usable = ht->capacity - 1u;
+    size_t idx = 1u + hash_str(key) % usable;
+    size_t first_tomb = 0u;
+
+    for (size_t probed = 0; probed < usable; ++probed)
+    {
+        hash_t *slot = &ht->slots[idx];
+
+        if (!slot->used)
+        {
+            if (first_tomb != 0u)
+            {
+                slot = &ht->slots[first_tomb];
+            }
+
+            slot->key = key;
+            slot->value = value;
+            slot->used = true;
+            slot->tomb = false;
+            ++ht->count;
+            return (NAME)(slot - ht->slots);
+        }
+
+        if (slot->tomb && first_tomb == 0u)
+        {
+            first_tomb = idx;
+        }
+
+        idx = (idx == ht->capacity - 1u) ? 1u : idx + 1u;
+    }
+
+    if (first_tomb != 0u)
+    {
+        hash_t *slot = &ht->slots[first_tomb];
+        slot->key = key;
+        slot->value = value;
+        slot->used = true;
+        slot->tomb = false;
+        ++ht->count;
+        return (NAME)first_tomb;
+    }
+
+    return 0;
+}
+
+/* Rehash into a new allocation. Keys and values are moved, not duplicated. */
+PRIVATE bool ht_resize(hash_table_t *ht)
+{
+    if (!ht || !ht->slots || ht->capacity >= MAX_CAPACITY)
+    {
+        return false;
+    }
+
+    size_t new_capacity = ht->capacity * 2u;
+    if (new_capacity > MAX_CAPACITY)
+    {
+        new_capacity = MAX_CAPACITY;
+    }
+    if (new_capacity <= ht->capacity || new_capacity < 2u)
+    {
+        return false;
+    }
+
+    hash_t *new_slots = calloc(new_capacity, sizeof(*new_slots));
+    if (!new_slots)
+    {
+        return false;
+    }
+
+    hash_table_t new_ht = {
+        .capacity = new_capacity,
+        .count = 0u,
+        .slots = new_slots
+    };
+
+    for (size_t i = 1u; i < ht->capacity; ++i)
+    {
+        hash_t *old = &ht->slots[i];
+        if (old->used && !old->tomb && old->key)
+        {
+            if (ht_insert_owned(&new_ht, old->key, old->value) == 0)
+            {
+                /* Should not happen with a larger table; preserve old table. */
+                free(new_slots);
+                return false;
+            }
+        }
+    }
+
+    /* The key pointers now belong to new_slots. Do not free the strings. */
+    free(ht->slots);
+    ht->slots = new_slots;
+    ht->capacity = new_capacity;
+    ht->count = new_ht.count;
+    return true;
+}
+
+PRIVATE NAME ht_insert(hash_table_t *ht, const char *key)
+{
+    if (!ht || !ht->slots || !key || ht->capacity < 2u)
+    {
+        return 0;
+    }
+
+    /* Grow before the insertion would exceed a 75% active-entry load. */
+    if ((ht->count + 1u) * LOAD_DENOMINATOR >
+        (ht->capacity - 1u) * LOAD_NUMERATOR)
+    {
+        (void)ht_resize(ht); /* If growth fails, insertion may still succeed. */
+    }
+
+    char *owned_key = malloc(strlen(key) + 1u);
+    if (!owned_key)
+    {
+        return 0;
+    }
+    strcpy(owned_key, key);
+
+    NAME result = ht_insert_owned(ht, owned_key, NULL);
+    if (result == 0)
+    {
+        /* No slot available, even after a possible resize. */
+        if (ht_resize(ht))
+        {
+            result = ht_insert_owned(ht, owned_key, NULL);
+        }
+    }
+
+    if (result == 0)
+    {
+        free(owned_key);
+    }
+    return result;
+}
+
+PUBLIC hash_table_t *Hash__Initialize(NAME num_names)
+{
+    size_t capacity = (num_names < (NAME)MIN_NAMES)
+                    ? MIN_NAMES : (size_t)num_names;
+
+    if (capacity > MAX_CAPACITY)
+    {
+        capacity = MAX_CAPACITY;
+    }
+    if (capacity < 2u)
+    {
+        return NULL;
+    }
+
+    hash_table_t *ht = calloc(1u, sizeof(*ht));
+    if (!ht)
+    {
+        return NULL;
+    }
+
+    ht->slots = calloc(capacity, sizeof(*ht->slots));
+    if (!ht->slots)
+    {
+        free(ht);
+        return NULL;
+    }
+
+    ht->capacity = capacity;
+    ht->count = 0u;
+    return ht;
+}
+
+PUBLIC void Hash__Terminate(hash_table_t *ht)
+{
+    if (!ht)
+    {
+        return;
+    }
+
+    if (ht->slots)
+    {
+        for (size_t i = 1u; i < ht->capacity; ++i)
+        {
+            if (ht->slots[i].used && !ht->slots[i].tomb)
+            {
+                free(ht->slots[i].key);
+            }
+        }
+        free(ht->slots);
+    }
+    free(ht);
+}
+
+PUBLIC NAME Hash__Lookup(hash_table_t *ht, const char *key, bool update)
+{
+    if (!ht || !ht->slots || !key || ht->capacity < 2u)
+    {
+        return 0;
+    }
+
+    const size_t usable = ht->capacity - 1u;
+    size_t idx = 1u + hash_str(key) % usable;
+    size_t first_tomb = 0u;
+
+    for (size_t probed = 0; probed < usable; ++probed)
+    {
+        hash_t *slot = &ht->slots[idx];
+
+        if (!slot->used)
+        {
+            return update ? ht_insert(ht, key) : 0;
+        }
+
+        if (slot->tomb)
+        {
+            if (first_tomb == 0u)
+            {
+                first_tomb = idx;
+            }
+        }
+        else if (slot->key && strcmp(slot->key, key) == 0)
+        {
+            return (NAME)idx;
+        }
+
+        idx = (idx == ht->capacity - 1u) ? 1u : idx + 1u;
+    }
+
+    /* A full probe means the table contains no empty slot; tombstones may remain. */
+    if (update)
+    {
+        if (first_tomb != 0u)
+        {
+            char *owned_key = malloc(strlen(key) + 1u);
+            if (!owned_key)
+            {
+                return 0;
+            }
+            strcpy(owned_key, key);
+
+            hash_t *slot = &ht->slots[first_tomb];
+            slot->key = owned_key;
+            slot->value = NULL;
+            slot->used = true;
+            slot->tomb = false;
+            ++ht->count;
+            return (NAME)first_tomb;
+        }
+        return ht_insert(ht, key);
+    }
+
+    return 0;
+}
+
+PUBLIC void Hash__Remove(hash_table_t *ht, NAME name)
+{
+    if (!ht || !ht->slots || name <= 0 || (size_t)name >= ht->capacity)
+    {
+        return;
+    }
+
+    hash_t *slot = &ht->slots[name];
+    if (!slot->used || slot->tomb)
+    {
+        return;
+    }
+
+    free(slot->key);
+    slot->key = NULL;
+    slot->value = NULL;
+    slot->tomb = true;
+    /* Keep used=true so lookups continue through the deleted slot. */
+    slot->used = true;
+    if (ht->count > 0u)
+    {
+        --ht->count;
+    }
+}
+
+PUBLIC void *Hash__Set_Value(hash_table_t *ht, NAME name, void *ptr)
+{
+    if (!ht || !ht->slots || name <= 0 || (size_t)name >= ht->capacity)
+    {
+        return NULL;
+    }
+
+    hash_t *slot = &ht->slots[name];
+    if (!slot->used || slot->tomb)
+    {
+        return NULL;
+    }
+
+    void *old = slot->value;
+    slot->value = ptr;
+    return old;
+}
+
+PUBLIC void *Hash__Get_Value(hash_table_t *ht, NAME name)
+{
+    if (!ht || !ht->slots || name <= 0 || (size_t)name >= ht->capacity)
+    {
+        return NULL;
+    }
+
+    hash_t *slot = &ht->slots[name];
+    return (!slot->used || slot->tomb) ? NULL : slot->value;
+}
+
+// End of file: hashtab.c
+// File: lexer.c
+//
+// Fixes vs. previous revision:
+//   * Comment openers ("//", "/*") detected in READ_OPERATOR: no lookahead, buffer-split safe,
+//     and "/*/" no longer closes itself.
+//   * "*/" detected with a BLOCK_COMMENT_STAR state (no lookahead).
+//   * Leading '.' and \xNN escapes are state-driven (no buff[1]/buff[2] lookahead).
+//   * Escape overflow / "Word too long!" / number errors all recover via SKIP_LINE.
+//   * LF and Lexer_End now validate partial tokens ("0x", "1e+", "."), and Lexer_End flushes.
+//   * ATOM_MAX now means real tokens per line (trailing empty atom not counted).
+//   * Failed Lexer_Reset marks lexer dead; Process_Buffer no longer dereferences NULL atom.
+//   * 08/09 rejected like 078; "1ee" now reports INVALID EXPONENT; \x00 rejected like \0;
+//     backslash-LF is a line splice (adds nothing).
+//   * Dead READ_PUNCTUATION / COMMENT_ENDSLASH states removed.
+//   * Per-line dump gated by LEXER_DEBUG_DUMP (default off).
+
+#include "common.h"
+#include "lexer.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <ctype.h>
+
+#include "atom.h"
+#include "balloc.h"
+#include "debug.h"
+#include "error.h"
+#include "evaluator.h"
+#include "parser.h"
+
+
+#ifndef ATOM_MAX
+#define ATOM_MAX 100                 // Max real tokens per line.
+#endif
+#define ATOM_LIMIT (ATOM_MAX + 1)   // +1: trailing empty atom is always present.
+
+
+typedef enum lexer_state
+{
+    LEXSTATE_SKIP_WHITE,
+    LEXSTATE_SKIP_LINE,
+    LEXSTATE_READ_STRING,
+    LEXSTATE_READ_STRING_ESCAPE,
+    LEXSTATE_READ_STRING_HEX,
+    LEXSTATE_READ_WORD,
+    LEXSTATE_READ_OPERATOR,
+    LEXSTATE_READ_NUMBER,
+    LEXSTATE_COMMENT_LINE,
+    LEXSTATE_BLOCK_COMMENT,
+    LEXSTATE_BLOCK_COMMENT_STAR,
+
+} lexer_state_t;
+
+
+typedef struct lexer
+{
+    lexer_state_t state;         // State for lexing.
+
+    balloc_h heap;               // Heap for atoms and expressions.
+
+    atom_t* first;               // Pointer to first atom.
+    size_t  atom_count;          // Number of atoms in list.
+    atom_t* atom;                // Points to current atom.
+    
+    char*   atom_wordp;          // Pointer to next place in word buffer.
+    size_t  atom_word_left;      // Number of character left in word buffer.
+
+    bool    number_has_dot;
+    bool    number_has_exponent;
+    bool    number_exponent_digit;
+    bool    number_exponent_sign;
+
+    int     hex_count;           // Digits seen in current \xNN escape.
+    int     hex_val;             // Value of current \xNN escape.
+
+    bool    dead;                // Set when Lexer_Reset failed; cleared by a good reset.
+
+    bool    string_open;         // True when string is read.
+
+    char*   buff;                // Pointer to next byte to process.
+    size_t  buff_left;           // Bytes left to process.
+
+    process_f process;
+//    void (*process)(balloc_h* heap);    // Called to process lexed atoms.
+
+} lexer_t;
+
+// ---
+
+#define LEX_ERROR_SKIP(msg)   do { POST_ERROR(msg); lp->state = LEXSTATE_SKIP_LINE; } while (0)
+
+
+PRIVATE void lexer_clear_atom(lexer_t* lp)
+//
+// Make the current (WORD) atom empty and clear number-scan flags.
+{
+    atom_t* atom = lp->atom;
+
+    if (atom)
+    {
+        atom->type = ATOM_TYPE_WORD;
+        atom->flag = ATOM_FLAG_NONE;
+        atom->link = 0;
+
+        lp->atom_word_left = sizeof(atom->data.word);
+        lp->atom_wordp = atom->data.word;
+       *lp->atom_wordp = 0;
+
+        lp->number_has_dot = false;
+        lp->number_has_exponent = false;
+        lp->number_exponent_digit = false;
+        lp->number_exponent_sign = false;
+    }
+}
+
+
+PRIVATE bool lexer_commit_string(lexer_t* lp)
+{
+    if (!lp->string_open) { return true; }
+    lp->string_open = false;
+    const char* s = RLINK_PTR(lp->atom, lp->atom->data.rptr);
+    size_t len = (strlen(s) + 1 + 7) & ~(size_t)7;     // keep 8-byte alignment
+    Balloc_Release(lp->heap);
+    return Balloc(lp->heap, len) != NULL;               // returns s: claims the bytes
+}
+
+
+PRIVATE bool lexer_next_atom(lexer_t* lp)
+//
+// Allocate the next atom.
+{
+    bool result = false;
+    atom_t* last_atom = lp->atom;
+
+    if (!lp->atom || lp->atom->type != ATOM_TYPE_WORD || lp->atom->data.word[0])
+    {
+        /*bool*/ lexer_commit_string(lp);
+
+        if (lp->atom_count < ATOM_LIMIT)
+        {
+            atom_t* atom = Ballocz(lp->heap, sizeof(atom_t));
+
+            if (atom)
+            {
+                atom->magic = ATOM_MAGIC;
+
+                if (!lp->first)
+                {
+                    lp->first = atom;
+                }
+
+                lp->atom = atom;
+
+                if (last_atom) 
+                {
+                    last_atom->link = PTR_RLINK(last_atom, atom);         // Save relative link.
+                }
+                lexer_clear_atom(lp);
+                ++lp->atom_count;
+                result = true;
+            }
+        }
+        else { POST_ERROR("TOO MANY ATOMS!"); }
+    }
+    else  // current atom already empty, reuse silently.
+    {
+        lexer_clear_atom(lp);
+        result = true; 
+    }
+
+    return result;
+}
+
+
+PRIVATE bool is_end_atom(const atom_t* a)
+{
+    return a->type == ATOM_TYPE_WORD && a->data.word[0] == '\0';
+}
+
+
+PUBLIC atom_t* Lexer_Trim_End(atom_t* first)
+//
+// Unlink the trailing empty atom.  Returns NULL if the line has no real atoms.
+{
+    if (!first || is_end_atom(first)) { return NULL; }      // Blank line.
+
+    atom_t* a = first;
+
+    while (a->link)
+    {
+        atom_t* next = RLINK_PTR(a, a->link);
+
+        if (is_end_atom(next)) { a->link = 0; break; }      // Cut the sentinel off.
+
+        a = next;
+    }
+    return first;
+}
+
+
+PUBLIC bool Lexer_Reset(lexer_h lh)
+//
+// Reset lexer state.
+{
+    bool result = false;
+
+    if (lh)
+    {
+        lexer_t* lp = lh;
+
+        lp->dead = true;                        // Until proven otherwise.
+        lp->string_open = false;
+
+        Balloc_Clear(lp->heap);                 // Start with empty heap.
+        lp->atom_count = 0;                     // No atoms in list.
+        lp->atom = NULL;
+
+        result = lexer_next_atom(lh);           // Allocate the first atom. 
+
+        if (result)
+        {
+            lp->state = LEXSTATE_SKIP_WHITE;    // Reset lex state.
+            lp->dead = false;
+        }
+        else  
+        { 
+            POST_ERROR("can't get next atom!"); 
+        }
+    }
+
+    if (!result) { POST_ERROR("Can't reset lexer!"); }
+
+    return result;
+}
+
+
+PUBLIC lexer_h Lexer_Initialize(size_t heap_size, process_f process)
+{
+    if (heap_size)
+    {
+        lexer_t* lp = Ballocz(PSRAM_Balloc, sizeof(lexer_t));
+
+        if (lp)
+        {
+            lp->process = process;
+            lp->heap = Ballocz(PSRAM_Balloc, heap_size);
+
+            if (lp->heap) 
+            {
+                Balloc_Init(lp->heap, heap_size);
+
+                if (!Lexer_Reset(lp)) { lp = NULL; }       // TODO: leaks lp and lp->heap (needs a free API).
+            }
+            else { lp = NULL; }                            // TODO: leaks lp.
+        }
+        return lp;
+    }
+    return NULL;
+}
+
+
+PUBLIC balloc_h Lexer_Heap(lexer_h lh)
+{
+    return (lh) ? ((lexer_t*)lh)->heap : NIL;
+}
+
+
+PRIVATE bool is_operator_char(char c)
+{
+    switch (c)
+    {
+        case '+': case '-': case '*': case '/': case '%':
+        case '<': case '>': case '=': case '!':
+        case '&': case '|': case '^': case '~':
+        case '?': case ':':
+        { return true; }
+    }
+    return false;
+}
+
+
+PUBLIC bool Is_Punctuation_Char(char c)
+{
+    switch (c)
+    {
+        case '(': case ')': case '{': case '}': 
+        case '[': case ']': case ',': case ';': case '#':
+        { return true; }
+    }
+    return false;
+}
+
+
+PRIVATE bool is_valid_operator(const char* s)
+{
+    // Multi-character operators
+    static const char* const otab[] = { "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+=", "-=",
+                                        "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "->", "++", "--" };
+
+    // Single-char operators
+    if (strlen(s) == 1) { return is_operator_char(s[0]); }
+
+    for (size_t i= 0; i < ARRAY_SIZE(otab); ++i)
+    {
+        if (!strcmp(s, otab[i])) { return true; }
+    }
+    return false;
+}
+
+
+PRIVATE bool is_hex_prefix(const char *s)
+{
+    return s[0] == '0' 
+       && (s[1] == 'x' || s[1] == 'X');
+}
+
+
+PRIVATE bool is_binary_prefix(const char *s)
+{
+    return s[0] == '0' 
+       && (s[1] == 'b' || s[1] == 'B');
+}
+
+
+PRIVATE int hex_digit_value(char c)
+{
+    if (isdigit((unsigned char)c)) { return c - '0'; }
+    return (tolower((unsigned char)c) - 'a') + 10;
+}
+
+
+PRIVATE bool string_add_char(lexer_t* lp, char c)
+{
+    if (lp->atom_word_left > 1)
+    {
+        *lp->atom_wordp++ = c;
+        *lp->atom_wordp   = 0;
+        lp->atom_word_left--;
+        return true;
+    }
+    POST_ERROR("String too long!");
+    return false;
+}
+
+
+PRIVATE bool string_add_escaped(lexer_t* lp, int val)
+//
+// Add the result of a numeric escape.  NUL can't be stored in a C string.
+{
+    if (val == 0)
+    {
+        POST_ERROR("NUL ESCAPE NOT SUPPORTED IN STRING!");
+        return true;                // Reported, but not fatal to the string.
+    }
+    return string_add_char(lp, (char)val);
+}
+
+
+PRIVATE bool lexer_token_complete(lexer_t* lp)
+//
+// Called when input ends (LF or end of data) to validate whatever is half-scanned.
+// Returns false (after posting an error) if the partial token is invalid.
+{
+    switch (lp->state)
+    {
+        case LEXSTATE_BLOCK_COMMENT:
+        case LEXSTATE_BLOCK_COMMENT_STAR:
+        {
+            POST_ERROR("UNTERMINATED BLOCK COMMENT!");
+            return false;
+        }
+
+        case LEXSTATE_READ_STRING:
+        case LEXSTATE_READ_STRING_ESCAPE:
+        case LEXSTATE_READ_STRING_HEX:
+        {
+            POST_ERROR("UNTERMINATED STRING LITERAL!");
+            return false;
+        }
+
+        case LEXSTATE_READ_NUMBER:
+        {
+            const char* w = lp->atom->data.word;
+            size_t len = (size_t)(lp->atom_wordp - w);
+
+            if (len == 1 && w[0] == '.')
+            {
+                POST_ERROR("INVALID CHARACTER!");
+                lexer_clear_atom(lp);
+                return false;
+            }
+            if (len == 2 && is_hex_prefix(w))    { POST_ERROR("INVALID HEXADECIMAL NUMBER!"); return false; }
+            if (len == 2 && is_binary_prefix(w)) { POST_ERROR("INVALID BINARY NUMBER!");      return false; }
+            if (lp->number_has_exponent && !lp->number_exponent_digit)
+            {
+                POST_ERROR("INVALID EXPONENT!");
+                return false;
+            }
+            break;
+        }
+
+        default: break;
+    }
+    return true;
+}
+
+
+PRIVATE bool lexer_process_character(lexer_t* lp)
+{
+    char ch = *lp->buff;
+    char* bptr = lp->atom_wordp;
+    size_t left = lp->atom_word_left;
+
+    bool addchar = false;
+    bool end_atom = false;
+    bool advance = true;   // whether caller should advance buffer
+
+    if ( ch == ASCII_LF
+      && lp->state != LEXSTATE_BLOCK_COMMENT
+      && lp->state != LEXSTATE_BLOCK_COMMENT_STAR
+      && lp->state != LEXSTATE_READ_STRING
+      && lp->state != LEXSTATE_READ_STRING_ESCAPE
+      && lp->state != LEXSTATE_READ_STRING_HEX)     // Handle LF as line terminator
+    {
+        if (lp->state != LEXSTATE_COMMENT_LINE)
+        {
+            (void)lexer_token_complete(lp);         // Report half-finished numbers.
+
+            if (!lexer_next_atom(lp))  { POST_ERROR("Can't get next atom!"); }
+        }
+        lp->state = LEXSTATE_SKIP_WHITE;
+        ++lp->buff;         // consume LF
+        --lp->buff_left;
+        return true;        // Process atom list.
+    }
+
+    switch (lp->state)
+    {
+        // ------------------------------------------------------------
+        // SKIP WHITE
+        // 
+        case LEXSTATE_SKIP_WHITE:
+        {
+            if (ch == '"')
+            {
+                if (Balloc_Reserve(lp->heap))      // Reserve the rest of the heap.
+                {
+                    size_t room = Balloc_Left(lp->heap);
+
+                    if (room > 1)                  // Need room for at least the null.
+                    {
+                        void* top = Balloc_Top(lp->heap);
+                        lp->atom_wordp = top;
+                       *lp->atom_wordp = 0;
+                        lp->atom_word_left = room - 1;   // With room for null.
+
+                        lp->atom->type = ATOM_TYPE_RSTRING;
+                        lp->atom->flag = ATOM_FLAG_NONE;
+                        lp->atom->data.rptr = PTR_RLINK(lp->atom, top);
+
+                        lp->string_open = true;
+                        lp->state = LEXSTATE_READ_STRING;
+                    }
+                    else 
+                    { 
+                        POST_ERROR("No room for string");
+                        lp->state = LEXSTATE_SKIP_LINE;
+                        Balloc_Release(lp->heap);
+                    }
+                }
+                else 
+                { 
+                    POST_ERROR("Can't reserve");
+                    lp->state = LEXSTATE_SKIP_LINE;
+                }
+                break;                              // advance is true: consume the opening quote.
+            }
+
+            // Note: '/' starts an operator; "//" and "/*" are recognised in READ_OPERATOR.
+            if (isalpha((unsigned char)ch) || ch == '_') 
+            {
+                lp->state = LEXSTATE_READ_WORD;
+                addchar = true;
+            }
+            else if (isdigit((unsigned char)ch)) 
+            {
+                lp->state = LEXSTATE_READ_NUMBER;
+                addchar = true;
+            }
+            else if (ch == '.')                     // Must be followed by a digit (checked in READ_NUMBER).
+            {
+                lp->state = LEXSTATE_READ_NUMBER;
+                lp->number_has_dot = true;
+                addchar = true;
+            }
+            else if (is_operator_char(ch)) 
+            {
+                lp->state = LEXSTATE_READ_OPERATOR;
+                addchar = true;
+            }
+            else if (Is_Punctuation_Char(ch)) 
+            {
+                addchar = true;
+                end_atom = true;                    // Punctuation is always a single-char atom.
+            }
+            else if (!isspace((unsigned char)ch))       // Whitespace (incl. CR) is skipped silently.
+            {
+                POST_ERROR("INVALID CHARACTER!");
+                lp->state = LEXSTATE_SKIP_LINE;
+            }
+            break;
+        }
+
+        // ------------------------------------------------------------
+        // STRING
+        // 
+        case LEXSTATE_READ_STRING:
+        {
+            if (ch == '\\')
+            {
+                lp->state = LEXSTATE_READ_STRING_ESCAPE;
+            }
+            else if (ch == '"')
+            {
+                lp->state = LEXSTATE_SKIP_WHITE;
+                end_atom  = true;
+            }
+            else if (ch == ASCII_LF)
+            {
+                // LF is illegal unless escaped
+                POST_ERROR("Unterminated string literal");
+                lp->state = LEXSTATE_SKIP_WHITE;
+                end_atom  = true;
+                advance   = false;      // Leave LF for the line-terminator handler.
+            }
+            else { addchar = true; }
+            break;
+        }
+
+        case LEXSTATE_READ_STRING_ESCAPE:
+        {
+            char esc = 0;
+
+            lp->state = LEXSTATE_READ_STRING;
+
+            switch (ch)
+            {
+                case 'n':      esc = '\n'; break;
+                case 'r':      esc = '\r'; break;
+                case 't':      esc = '\t'; break;
+                case '\\':     esc = '\\'; break;
+                case '"':      esc = '"';  break;
+                case '\'':     esc = '\''; break;
+                case '0':      POST_ERROR("NUL ESCAPE NOT SUPPORTED IN STRING!"); break;
+                case ASCII_LF: break;       // Backslash-LF: line splice, adds nothing.
+
+                case 'x':                   // \xNN hex escape (1 or 2 digits)
+                {
+                    lp->hex_count = 0;
+                    lp->hex_val   = 0;
+                    lp->state = LEXSTATE_READ_STRING_HEX;
+                    break;
+                }
+
+                default:
+                    POST_ERROR("Unknown escape sequence");
+                    esc = ch;   // fallback: literal
+                    break;
+            }
+
+            if (esc && !string_add_char(lp, esc))
+            {
+                lp->state = LEXSTATE_SKIP_LINE;     // Don't re-lex the rest of the string as code.
+            }
+            break;
+        }
+
+        case LEXSTATE_READ_STRING_HEX:
+        {
+            if (isxdigit((unsigned char)ch))
+            {
+                lp->hex_val = (lp->hex_val * 16) + hex_digit_value(ch);
+
+                if (++lp->hex_count == 2)
+                {
+                    lp->state = string_add_escaped(lp, lp->hex_val) ? LEXSTATE_READ_STRING
+                                                                    : LEXSTATE_SKIP_LINE;
+                }
+            }
+            else
+            {
+                lp->state = LEXSTATE_READ_STRING;
+                advance   = false;                  // Reprocess as ordinary string char.
+
+                if (lp->hex_count == 0)
+                {
+                    POST_ERROR("Invalid \\x escape");
+                }
+                else if (!string_add_escaped(lp, lp->hex_val))
+                {
+                    lp->state = LEXSTATE_SKIP_LINE;
+                }
+            }
+            break;
+        }
+
+        // ------------------------------------------------------------
+        // WORD
+        // 
+        case LEXSTATE_READ_WORD:
+        {
+            if (isalnum((unsigned char)ch) || ch == '_') 
+            {
+                addchar = true;
+            }
+            else 
+            {
+                end_atom = true;
+                advance = false;   // reprocess this char
+            }
+            break;
+        }
+
+        // ------------------------------------------------------------
+        // NUMBER (float, hex, octal, binary)
+        // 
+        case LEXSTATE_READ_NUMBER:
+        {
+            const char* w = lp->atom->data.word;
+            char first = w[0];
+            size_t len = (size_t)(lp->atom_wordp - w);
+            bool alnum_tail = isalnum((unsigned char)ch) || ch == '_';
+
+            // Leading '.' must be followed by a digit.
+            if (first == '.' && len == 1 && !isdigit((unsigned char)ch))
+            {
+                lexer_clear_atom(lp);
+                LEX_ERROR_SKIP("INVALID CHARACTER!");
+                break;
+            }
+
+            if (len == 1 && first == '0' && (ch == 'x' || ch == 'X'))
+            { addchar = true; break; }
+
+            // Once a hexadecimal prefix is present, accept only hex digits.
+            if (is_hex_prefix(w)) 
+            {
+                if (isxdigit((unsigned char)ch))   { addchar = true; }
+                else if (len == 2)                 { LEX_ERROR_SKIP("INVALID HEXADECIMAL NUMBER!"); }
+                else if (alnum_tail)               { LEX_ERROR_SKIP("INVALID HEXADECIMAL DIGIT!"); }
+                else                               { end_atom = true; advance = false; }
+                break;
+            }
+
+            if (len == 1 && first == '0' && (ch == 'b' || ch == 'B'))
+            { addchar = true; break; }
+
+            // Once a binary prefix is present, reject digits other than 0/1.
+            if (is_binary_prefix(w)) 
+            {
+                if (ch == '0' || ch == '1')        { addchar = true; }
+                else if (len == 2)                 { LEX_ERROR_SKIP("INVALID BINARY NUMBER!"); }
+                else if (alnum_tail)               { LEX_ERROR_SKIP("INVALID BINARY DIGIT!"); }
+                else                               { end_atom = true; advance = false; }
+                break;
+            }
+
+            // Octal: 0NNN -- first digit after the leading 0.
+            if (first == '0' && len == 1 && isdigit((unsigned char)ch))
+            {
+                if (ch <= '7') { addchar = true; }
+                else           { LEX_ERROR_SKIP("INVALID OCTAL DIGIT!"); }
+                break;
+            }
+
+            if (first == '0' && len > 1 && w[1] >= '0' && w[1] <= '7'
+                && !lp->number_has_dot && !lp->number_has_exponent)
+            {
+                if (ch >= '0' && ch <= '7')          { addchar = true; }
+                else if (ch == '.')                  { lp->number_has_dot = true; addchar = true; }
+                else if (ch == 'e' || ch == 'E')     { lp->number_has_exponent = true; addchar = true; }
+                else if (isdigit((unsigned char)ch)) { LEX_ERROR_SKIP("INVALID OCTAL DIGIT!"); }
+                else if (alnum_tail)                 { LEX_ERROR_SKIP("INVALID OCTAL NUMBER!"); }
+                else                                 { end_atom = true; advance = false; }
+                break;
+            }
+
+            // Decimal / float.
+            if (isdigit((unsigned char)ch))
+            {
+                if (lp->number_has_exponent) { lp->number_exponent_digit = true; }
+                addchar = true;
+            }
+            else if (ch == '.')
+            {
+                if (!lp->number_has_dot && !lp->number_has_exponent) { lp->number_has_dot = true; addchar = true; }
+                else { end_atom = true; advance = false; }
+            }
+            else if ((ch == 'e' || ch == 'E') && !lp->number_has_exponent)
+            {
+                lp->number_has_exponent = true;
+                lp->number_exponent_digit = false;
+                lp->number_exponent_sign = false;
+                addchar = true;
+            }
+            else if ((ch == '+' || ch == '-') && lp->number_has_exponent
+                     && !lp->number_exponent_digit && !lp->number_exponent_sign
+                     && len && (w[len-1] == 'e' || w[len-1] == 'E'))
+            {
+                lp->number_exponent_sign = true;
+                addchar = true;
+            }
+            else if (lp->number_has_exponent && !lp->number_exponent_digit)
+            { LEX_ERROR_SKIP("INVALID EXPONENT!"); }
+            else if (alnum_tail)
+            { LEX_ERROR_SKIP("INVALID NUMBER!"); }
+            else { end_atom = true; advance = false; }
+            break;
+        }
+
+        // ------------------------------------------------------------
+        // OPERATOR
+        // 
+        case LEXSTATE_READ_OPERATOR:
+        {
+            if (is_operator_char(ch)) 
+            {
+                char temp[8];
+                size_t len = (size_t)(lp->atom_wordp - lp->atom->data.word);
+
+                if (len == 1 && lp->atom->data.word[0] == '/' && (ch == '/' || ch == '*'))
+                {
+                    // Comment opener: drop the '/' we already took and consume this char.
+                    lexer_clear_atom(lp);
+                    lp->state = (ch == '/') ? LEXSTATE_COMMENT_LINE : LEXSTATE_BLOCK_COMMENT;
+                }
+                else if (len < sizeof(temp) - 1) 
+                {
+                    memcpy(temp, lp->atom->data.word, len);
+                    temp[len] = ch;
+                    temp[len+1] = 0;
+
+                    if (is_valid_operator(temp)) 
+                    {
+                        addchar = true;
+                    } 
+                    else 
+                    {
+                        end_atom = true;
+                        advance = false;   // reprocess this char
+                    }
+                }
+                else
+                {
+                    end_atom = true;
+                    advance = false;
+                }
+            }
+            else 
+            {
+                end_atom = true;
+                advance = false;
+            }
+            break;
+        }
+
+        // ------------------------------------------------------------
+        // LINE COMMENTS    (starts with '//', ends with LF)
+        // 
+        case LEXSTATE_COMMENT_LINE:
+        {
+            break;                      // consume character.
+        }
+
+        // ------------------------------------------------------------
+        // SKIP LINE (error recovery: discard until LF)
+        // 
+        case LEXSTATE_SKIP_LINE:
+        {
+            break;                      // consume character.
+        }
+
+        // ------------------------------------------------------------
+        // BLOCK COMMENTS    (starts with '/*', ends with '*/' )
+        // 
+        case LEXSTATE_BLOCK_COMMENT:
+        {
+            if (ch == '*') { lp->state = LEXSTATE_BLOCK_COMMENT_STAR; }
+            break;
+        }
+
+        case LEXSTATE_BLOCK_COMMENT_STAR:
+        {
+            if (ch == '/')       { lp->state = LEXSTATE_SKIP_WHITE; }
+            else if (ch != '*')  { lp->state = LEXSTATE_BLOCK_COMMENT; }
+            break;
+        }
+
+        default: { POST_ERROR("BAD STATE!");  break; }
+    }
+
+    if (addchar)
+    {
+        if (left > 1) 
+        {
+            *bptr++ = ch;
+            *bptr = 0;
+            lp->atom_wordp = bptr;
+            lp->atom_word_left = --left;
+        }
+        else 
+        { 
+            // Discard the rest of the line rather than splitting one token into two.
+            POST_ERROR("Word too long!");
+            lp->state = LEXSTATE_SKIP_LINE;
+            end_atom = false;
+            advance = true;
+        }
+    }
+
+    if (end_atom) 
+    {
+        if (lexer_next_atom(lp))
+        {
+            lp->state = LEXSTATE_SKIP_WHITE;
+        }
+        else 
+        {
+            POST_ERROR("Can't get next atom!");
+            lp->state = LEXSTATE_SKIP_LINE;
+            advance = (ch != ASCII_LF);     // Don't swallow an LF: the terminator handler needs it.
+        }
+    }
+
+    if (advance) 
+    {
+        ++lp->buff;
+        --lp->buff_left;
+    }
+
+    return false;   // Don't process atom list.
+}
+
+
+#define DUMP_BUFF_SIZE 300
+
+PRIVATE char dump_buff[DUMP_BUFF_SIZE];
+
+PUBLIC void Lexer_Dump(lexer_h lh)
+{
+    if (lh)
+    {
+        lexer_t* lp = lh;
+
+        size_t size = sizeof(dump_buff);
+        char* buffp = dump_buff;
+
+        dump_buff[0] = 0;
+
+        Atom_Dump_List(lp->first, &buffp, &size);       // First atom is at base of heap.
+
+        printf("%s:\n%s\n---\n", __func__, dump_buff);
+    }
+}
+
+
+PRIVATE bool lexer_line_pending(const lexer_t* lp)
+//
+// True if the current line has any atoms not yet handed on.
+{
+    return lp->atom
+        && ( lp->atom_count > 1
+          || lp->atom->type != ATOM_TYPE_WORD
+          || lp->atom->data.word[0] );
+}
+
+
+PUBLIC bool Lexer_End(lexer_h lh)
+//
+// Call after the last buffer.  Validates partial tokens and flushes a final
+// line that had no trailing LF.  Leaves the lexer reset and ready for reuse.
+{
+    if (!lh) { return false; }
+
+    lexer_t* lp = lh;
+
+    if (lp->dead) { return false; }
+
+    bool ok = lexer_token_complete(lp);
+
+    if (ok && lexer_line_pending(lp) && lexer_next_atom(lp))
+    {
+        if (lp->process) { lp->process(lp->heap, lp->first); }
+    }
+
+    return Lexer_Reset(lp);
+}
+
+
+PUBLIC void Lexer_Process_Buffer(lexer_h lh, char* buff, size_t buff_size)
+{
+    if (!lh || !buff || !buff_size) { return; }
+
+    lexer_t* lp = lh;
+
+    if (lp->dead) { POST_ERROR("Lexer not ready!"); return; }
+
+    lp->buff = buff;
+    lp->buff_left = buff_size;
+
+    while (lp->buff_left)
+    {
+        if (lexer_process_character(lp))
+        {
+            if (lp->process) { lp->process(lp->heap, lp->first); }
+
+            if (!Lexer_Reset(lp))
+            {
+                lp->buff_left = 0;          // lp->atom may be NULL: stop now.
+                break;
+            }
+        }
+    }
+}
+
+
+// End of file: lexer.c
+// File: parser.c
+
+#include "common.h"
+#include "parser.h"
+
+#include <stdio.h>
+
+#include "atom.h"
+#include "command.h"
+#include "debug.h"
+#include "error.h"
+#include "lexer.h"
+
+// ----------------------------
+// Pratt Parser using atom_t directly
+// ----------------------------
+
+#define PREC_UNARY      90      // Binds tighter than * and /.
+#define MAX_PARSE_DEPTH 16      // Recursion limit (protects the MCU stack).
+
+typedef struct
+{
+    atom_t *cur;        // current atom
+    balloc_h heap;      // same heap as lexer
+    int depth;          // current recursion depth (shared by nested lists)
+
+} parser_t;
+
+
+PRIVATE expression_t *parse_expression(parser_t *P, int rbp);
+PRIVATE void parse_list(parser_t *P, expr_list_t **head, expr_list_t **tail);
+
+// ----------------------------
+// Utility: advance atom
+//
+PRIVATE void next_atom(parser_t *P)
+{
+    if (P->cur && P->cur->link) { P->cur = RLINK_PTR(P->cur, P->cur->link); }
+    else                        { P->cur = NULL; }
+}
+
+
+PRIVATE bool is_punct(const atom_t *a, char c)
+{
+    return a && a->type == ATOM_TYPE_PUNCTUATION && a->data.word[0] == c;
+}
+
+
+// '(' starts an expression; any other punctuation ends a list.
+PRIVATE bool ends_list(const atom_t *a)
+{
+    return a->type == ATOM_TYPE_PUNCTUATION && a->data.word[0] != '(';
+}
+
+
+// ----------------------------
+// Operator precedence
+// (unknown operators return 0, which ends the expression at the top level)
+//
+PRIVATE int precedence(operator_t op)
+{
+    switch (op)
+    {
+        // Postfix / primary (if ever used as operators)
+        case OP_CALL:      // ()
+        case OP_INDEX:     // []
+        case OP_MEMBER:    // .
+            return 100;
+
+        // Unary (handled in nud, but precedence needed for chaining)
+        case OP_NEG:       // unary -
+        case OP_POS:       // unary +
+        case OP_NOT:       // !
+        case OP_BITNOT:    // ~
+            return 90;
+
+        // Multiplicative
+        case OP_MUL:
+        case OP_DIV:
+        case OP_MOD:
+            return 80;
+
+        // Additive
+        case OP_ADD:
+        case OP_SUB:
+            return 70;
+
+        // Shift
+        case OP_SHL:
+        case OP_SHR:
+            return 60;
+
+        // Relational
+        case OP_LT:
+        case OP_LE:
+        case OP_GT:
+        case OP_GE:
+            return 50;
+
+        // Equality
+        case OP_EQ:
+        case OP_NE:
+            return 40;
+
+        // Bitwise
+        case OP_AND:
+            return 35;
+        case OP_XOR:
+            return 34;
+        case OP_OR:
+            return 33;
+
+        // Logical
+        case OP_LAND:
+            return 30;
+        case OP_LOR:
+            return 20;
+
+        // Assignment (lowest)
+        case OP_ASSIGN:
+        case OP_ADD_ASSIGN:
+        case OP_SUB_ASSIGN:
+        case OP_MUL_ASSIGN:
+        case OP_DIV_ASSIGN:
+        case OP_SHL_ASSIGN:
+        case OP_SHR_ASSIGN:
+        case OP_AND_ASSIGN:
+        case OP_XOR_ASSIGN:
+        case OP_OR_ASSIGN:
+        case OP_MOD_ASSIGN:
+            return 10;
+
+        default:
+            return 0;
+    }
+}
+
+
+// ----------------------------
+// Allocate expression_t
+//
+PRIVATE expression_t *new_expr(parser_t *P)
+{
+    expression_t *expr = Ballocz(P->heap, sizeof(expression_t));
+
+    if (expr)
+    {
+        expr->magic = EXPR_MAGIC;
+    }
+    else { POST_ERROR("Out of memory (expression)"); }
+
+    return expr;
+}
+
+
+// NOTE: relies on 'magic' being the first member of expression_t and on
+// atom_t being at least as large as that member.
+PRIVATE bool is_expr(const void *expr)
+{
+    return expr && ((const expression_t *)expr)->magic == EXPR_MAGIC;
+}
+
+
+// ----------------------------
+// NUD: prefix / primary
+//
+// On entry P->cur already points PAST 'a' (parse_expression advanced).
+//
+PRIVATE atom_t *nud_atom(parser_t *parser, atom_t *atom)
+{
+    if (!atom)
+    {
+        POST_ERROR("Unexpected end of expression");
+        return NULL;
+    }
+
+    switch (atom->type)
+    {
+        case ATOM_TYPE_BOOL:
+        case ATOM_TYPE_INT:
+        case ATOM_TYPE_UINT:
+        case ATOM_TYPE_FLOAT:
+        case ATOM_TYPE_BYTE:
+        case ATOM_TYPE_WORD:
+        case ATOM_TYPE_RSTRING:
+        case ATOM_TYPE_CSTRING:
+        case ATOM_TYPE_VARIABLE:
+        {
+            return atom;
+        }
+
+        case ATOM_TYPE_OPERATOR:
+        {
+            switch (atom->data.op)
+            {
+                case OP_SUB:    // unary -
+                case OP_NEG:
+                {
+                    expression_t *expr = new_expr(parser);
+                    if (!expr) return NULL;
+
+                    expr->lhs = NULL;
+                    expr->op  = OP_NEG;
+                    expr->rhs = (atom_t *)parse_expression(parser, PREC_UNARY);
+
+                    if (!expr->rhs) return NULL;
+
+                    return (atom_t *)expr;
+                }
+
+                case OP_ADD:    // unary +
+                case OP_POS:
+                {
+                    expression_t *expr = new_expr(parser);
+                    if (!expr) return NULL;
+
+                    expr->lhs = NULL;
+                    expr->op  = OP_POS;
+                    expr->rhs = (atom_t *)parse_expression(parser, PREC_UNARY);
+
+                    if (!expr->rhs) return NULL;
+
+                    return (atom_t *)expr;
+                }
+
+                case OP_NOT:    // !
+                {
+                    expression_t *expr = new_expr(parser);
+                    if (!expr) return NULL;
+
+                    expr->lhs = NULL;
+                    expr->op  = OP_NOT;
+                    expr->rhs = (atom_t *)parse_expression(parser, PREC_UNARY);
+
+                    if (!expr->rhs) return NULL;
+
+                    return (atom_t *)expr;
+                }
+
+                case OP_BITNOT: // ~
+                {
+                    expression_t *expr = new_expr(parser);
+                    if (!expr) return NULL;
+
+                    expr->lhs = NULL;
+                    expr->op  = OP_BITNOT;
+                    expr->rhs = (atom_t *)parse_expression(parser, PREC_UNARY);
+
+                    if (!expr->rhs) return NULL;
+
+                    return (atom_t *)expr;
+                }
+
+                default:
+                    break;
+            }
+            break;
+        }
+        case ATOM_TYPE_PUNCTUATION:
+        {
+            if (atom->data.word[0] == '(')
+            {
+                // P->cur already points at first inner atom
+                expression_t *inner = parse_expression(parser, 0);
+
+                if (!inner) return NULL;        // error already posted
+
+                if (!is_punct(parser->cur, ')'))
+                {
+                    POST_ERROR("Missing ')'");
+                    return NULL;
+                }
+
+                next_atom(parser);                   // consume ')'
+                return (atom_t *)inner;
+            }
+            break;
+        }
+        case ATOM_TYPE_COMMAND:
+        {
+            expression_t *expr = new_expr(parser);
+            if (!expr) return NULL;
+
+            expr_list_t *tail = NIL;
+
+            expr->lhs = atom;                      // command atom
+            expr->op  = OP_COMMAND;
+            expr->rhs = NULL;                   // commands don't use rhs
+
+            // Arguments share this parser: the cursor and depth carry over,
+            // and parsing stops at the first non-'(' punctuation (',' ';' ')').
+            parse_list(parser, &expr->args, &tail);
+
+            return (atom_t *)expr;
+        }
+        default:
+        {
+            POST_ERROR("Unknown atom type: %d", atom->type);
+            return NULL;
+        }
+    }
+
+    POST_ERROR("Unexpected token in nud");
+    return NULL;
+}
+
+
+// ----------------------------
+// LED: infix operator
+//
+PRIVATE expression_t *led(parser_t *P, atom_t *op_atom, atom_t *left)
+{
+    operator_t op = op_atom->data.op;
+    int lbp = precedence(op);
+
+    next_atom(P);
+
+    expression_t *expr = new_expr(P);
+    if (!expr) return NULL;
+
+    expr->lhs = left;
+    expr->op  = op;
+
+    // RHS may be atom or expression
+    expr->rhs = (atom_t *)parse_expression(P, lbp);
+
+    if (!expr->rhs) return NULL;
+
+    return expr;
+}
+
+
+// ----------------------------
+// Main Pratt expression parser
+//
+PRIVATE expression_t *parse_expression(parser_t *P, int rbp)
+{
+    if (P->depth >= MAX_PARSE_DEPTH)
+    {
+        POST_ERROR("Expression nested too deeply");
+        return NULL;
+    }
+
+    atom_t *tok = P->cur;
+    next_atom(P);                               // always consumes at least one atom
+
+    ++P->depth;
+
+    atom_t *left = nud_atom(P, tok);
+
+    while (left && P->cur && P->cur->type == ATOM_TYPE_OPERATOR)
+    {
+        operator_t op = P->cur->data.op;
+        int lbp = precedence(op);
+
+        if (lbp <= rbp)
+            break;
+
+        left = (atom_t *)led(P, P->cur, left);
+    }
+
+    --P->depth;
+
+    return (expression_t *)left;
+}
+
+
+// ----------------------------
+// Comma-separated expression list.
+// Stops at end of atoms or at punctuation other than '('.
+// Terminates because parse_expression always consumes at least one atom.
+//
+PRIVATE void parse_list(parser_t *P, expr_list_t **head, expr_list_t **tail)
+{
+    while (P->cur && !ends_list(P->cur))
+    {
+        expression_t *expr = parse_expression(P, 0);
+
+        if (expr)
+        {
+            expr_list_t *node = Ballocz(P->heap, sizeof(expr_list_t));
+
+            if (!node)
+            {
+                POST_ERROR("Out of memory (expression list)");
+                return;
+            }
+
+            node->expr = expr;
+            node->next = NIL;
+
+            if (*tail) { (*tail)->next = node; }
+            else       { *head = node; }
+            *tail = node;
+        }
+
+        if (is_punct(P->cur, ',')) next_atom(P);    // skip separator
+    }
+}
+
+
+// ----------------------------
+// Entry point
+// ----------------------------
+
+PUBLIC expr_list_t *Expr_List_Build(balloc_h heap, atom_t *first_atom)
+{
+    expr_list_t *expr_first = NIL;
+    expr_list_t *expr_last  = NIL;
+
+    parser_t P =
+    {
+        .cur   = first_atom,
+        .heap  = heap,
+        .depth = 0
+    };
+
+    while (P.cur)
+    {
+        parse_list(&P, &expr_first, &expr_last);
+
+        if (P.cur)          // stopped on punctuation
+        {
+            if (!is_punct(P.cur, ';'))
+            {
+                POST_ERROR("Unexpected '%c'", P.cur->data.word[0]);
+            }
+            next_atom(&P);  // consume it so we always make progress
+        }
+    }
+    return expr_first;
+}
+
+
+// ----------------------------
+// Expression Dump Utilities
+// ----------------------------
+
+PRIVATE void expr_indent(int depth)
+{
+    while (depth-- > 0) printf("   ");
+}
+
+
+PRIVATE void dump_atom(const atom_t *atom, int depth)
+{
+    expr_indent(depth);
+
+    if (!atom)
+    {
+        printf("(null atom)\n");
+        return;
+    }
+
+    switch (atom->type)
+    {
+        case ATOM_TYPE_BOOL:
+        {
+            printf("BOOL(%s)\n", (atom->data.i) ? "true" : "false");
+            break;
+        }
+        case ATOM_TYPE_INT:
+        {
+            printf("INT(%d)\n", (int)atom->data.i);
+            break;
+        }
+        case ATOM_TYPE_UINT:
+        {
+            printf("UINT(%u)\n", (unsigned int)atom->data.ui);
+            break;
+        }
+        case ATOM_TYPE_FLOAT:
+        {
+            // newlib-nano needs -u _printf_float for %f to work.
+            printf("FLOAT(%f)\n", (double)atom->data.f);
+            break;
+        }
+        case ATOM_TYPE_BYTE:
+        {
+            printf("BYTE(%u)\n", (unsigned int)atom->data.b);
+            break;
+        }
+        case ATOM_TYPE_WORD:
+        {
+            printf("WORD(%s)\n", atom->data.word);
+            break;
+        }
+        case ATOM_TYPE_PUNCTUATION:
+        {
+            printf("PUNCT(%s)\n", atom->data.word);
+            break;
+        }
+        case ATOM_TYPE_COMMAND:
+        {
+            volatile command_t* cmd = atom->data.ptr;
+            printf("COMMAND(%s)\n", (cmd) ? cmd->name : "???");
+            break;
+        }
+        case ATOM_TYPE_OPERATOR:
+        {
+            printf("OP(%s)\n", Operator_String(atom->data.op));
+            break;
+        }
+        case ATOM_TYPE_RSTRING:
+        {
+            printf("RSTRING(%s)\n", (char *)RLINK_PTR(atom, atom->data.rptr));
+            break;
+        }
+        case ATOM_TYPE_CSTRING:
+        {
+            printf("CSTRING(%s)\n", (const char *)atom->data.ptr);
+            break;
+        }
+        default:
+        {
+            printf("ATOM(type=%d)\n", atom->type);
+            break;
+        }
+    }
+}
+
+PRIVATE void dump_expr(const expression_t *expr, int depth);
+
+// Dump a node that may be an atom_t* or an expression_t* (or NULL).
+PRIVATE void dump_child(const atom_t *child, const char *null_label, int depth)
+{
+    if (!child)
+    {
+        expr_indent(depth);
+        printf("%s\n", null_label);     // e.g. unary minus has lhs == NULL
+    }
+    else if (is_expr(child)) { dump_expr((const expression_t *)child, depth); }
+    else                     { dump_atom(child, depth); }
+}
+
+PRIVATE void dump_expr(const expression_t *expr, int depth)
+{
+    if (!expr)
+    {
+        expr_indent(depth);
+        printf("(null expr)\n");
+        return;
+    }
+
+    if (expr->op == OP_COMMAND)
+    {
+        dump_atom(expr->lhs, depth);    // prints COMMAND(name)
+
+        for (const expr_list_t *arg = expr->args; arg; arg = arg->next)
+        {
+            dump_child((const atom_t *)arg->expr, "(null arg)", depth + 1);
+        }
+    }
+    else
+    {
+        expr_indent(depth);
+        printf("EXPR(op=%s)\n", Operator_String(expr->op));
+
+        dump_child(expr->lhs, "(null lhs)", depth + 1);
+        dump_child(expr->rhs, "(null rhs)", depth + 1);
+    }
+}
+
+PRIVATE void expression_dump(const expression_t *expr)
+{
+    printf("=== Expression Dump ===\n");
+    dump_child((const atom_t *)expr, "(null expr)", 0);     // may be a bare atom
+    printf("=======================\n");
+}
+
+
+// ----------------------------------------
+
+PUBLIC void Expr_List_Dump(const expr_list_t *expr_list)
+{
+    while (expr_list)
+    {
+        expression_dump(expr_list->expr);
+        expr_list = expr_list->next;
+    }
+}
+
+// End of file: parser.c
+// File: psram.c
+
+#include "common.h"
+#include "balloc.h"
+
+#include <hardware/structs/xip.h>
+#include <hardware/structs/qmi.h>
+#include <hardware/clocks.h>
+#include <hardware/sync.h>
+
+#ifdef PICO_USE_PSRAM
+#define BALLOC_START ((uint8_t*)0x11000000)   // Start address of PSRAM
+#define BALLOC_SIZE  (8 * 1024 * 1024)        // Size of balloc PSRAM (8 MB)
+#elif defined(PICO_RP2040)
+#define BALLOC_START ((uint8_t*)0x00000000)   // Start address of PSRAM  (Not correct for RP2040, but used for testing!!!!!!)
+#define BALLOC_SIZE  (16 * 1024)               // Size of balloc PSRAM (16 KB)
+#else
+#define BALLOC_START ((uint8_t*)0x00000000)   // Start address of PSRAM  (Not correct for RP2350, but used for testing!!!!!!)
+#define BALLOC_SIZE  (8 * 1024)               // Size of balloc PSRAM (8 KB)
+#endif
+
+PUBLIC bool PSRAM_Ready = false;
+PUBLIC balloc_h PSRAM_Balloc = BALLOC_START;
+
+#define GPIO_PSRAM_CS 47
+
+PUBLIC balloc_h PSram_Init(void)
+{
+#ifdef PICO_USE_PSRAM
+    gpio_set_function(47, GPIO_FUNC_XIP_CS1);    // 1. Configure the PSRAM Chip Select Pin (GPIO 47) for XIP CS1
+
+    xip_ctrl_hw->ctrl |= XIP_CTRL_WRITABLE_M1_BITS;    // 2. Enable write access to the external XIP memory region (PSRAM)
+#endif
+    PSRAM_Ready = true;
+    return Balloc_Init(BALLOC_START, BALLOC_SIZE);    // 3. Initialize the balloc heap inside PSRAM
+}
+
+
+PUBLIC bool Is_Psram_Ptr(const void* ptr)
+{
+#ifdef PICO_USE_PSRAM
+    uintptr_t p = (uintptr_t)ptr;
+    uintptr_t base = (uintptr_t)BALLOC_START;
+    uintptr_t end  = base + BALLOC_SIZE;
+
+    return (p >= base) && (p < end);
+#else
+    return false;
+#endif
+}
+
+// End of file: psram.c
+// File: shell.c
+
+#include "common.h"
+#include "shell.h"
+
+#include <stdio.h>
+
+#include <pico/flash.h>
+
+#include "command.h"
+#include "debug.h"
+#include "error.h"
+#include "evaluator.h"
+#include "lexer.h"
+#include "spsc_queue.h"
+#include "variables.h"
+
+#define RESULT_BUFF_SIZE 250
+
+// -----------------------------------------------------------------------------
+#define TICK_INTERVAL_MS 50                 // Interval for periodic tasks in milliseconds
+PRIVATE repeating_timer_t tick_timer;       // Timer for periodic tasks
+PUBLIC volatile uint32_t now_ms = 0;        // Current time in milliseconds.
+
+
+// -----------------------------------------------------------------------------
+PRIVATE bool tick_timer_cb(repeating_timer_t *rt)    // This runs every interval
+{
+    UNUSED(rt);  // Not used in this callback, but required by the function signature.
+
+    now_ms += TICK_INTERVAL_MS;
+
+    // Here you can add any periodic tasks that need to run every TICK_INTERVAL_MS milliseconds.
+
+    // Parse_Timer_Tick();   // Decrement the parse timer if it's running
+
+    return true;    // return true to keep repeating
+}
+
+
+#define LEXER_HEAP_SIZE 1000           // Maximum room for atom list and expression tree.
+
+PRIVATE lexer_h lexer = NIL;
+
+
+PRIVATE void lexer_process(balloc_h heap, atom_t* first)
+//
+// Hand the finished atom list on, then start a fresh line.
+{
+    atom_t* atom = Lexer_Trim_End(first);
+
+    if (atom)
+    {
+        Atom_Promote_List(atom);          // First atom is at base of heap.
+
+        D(LEXER_DEBUG_DUMP, Lexer_Dump(lexer));
+
+        expr_list_t *expr_list = Expr_List_Build(heap, atom);
+
+        D(LEXER_DEBUG_DUMP, Expr_List_Dump(expr_list));
+
+        atom_t *result = Eval_Expr_List(heap, expr_list);
+
+        if (result)
+        {
+            char buff[RESULT_BUFF_SIZE] = {0};
+            char*buffp = buff;
+            size_t count = sizeof(buff);
+
+            Atom_Dump_List(result, &buffp, &count);
+
+            printf("Result: \"%s\"", buff);
+
+            size_t len = sizeof(buff) - count;
+            Post_Output(buff, len);
+        }
+        else { POST_ERROR("Expr return no result"); }
+    }
+}
+
+
+PRIVATE void shell_initialize()
+{
+    lexer = Lexer_Initialize(LEXER_HEAP_SIZE, lexer_process);
+
+    flash_safe_execute_core_init();  // Initialize flash access for multicore operation
+
+    add_repeating_timer_ms(TICK_INTERVAL_MS, tick_timer_cb, NULL, &tick_timer);                   // Start the periodic timer tick
+}
+
+
+PRIVATE void process_buffer(char* buff, size_t buff_size)
+{
+    Lexer_Process_Buffer(lexer, buff, buff_size);
+}
+
+FLOAT_TYPE Local_Float = 3.1415927;
+
+PRIVATE void add_vars(void)
+{
+    atom_t atom;
+
+    atom.link = 0;
+    atom.flag = ATOM_FLAG_IS_POINTER;
+
+    atom.type = ATOM_TYPE_FLOAT;
+    atom.data.ptr = &Local_Float;
+    Var_Set("PI", &atom);
+
+    atom.type = ATOM_TYPE_UINT;
+    atom.data.ptr = &now_ms;
+    Var_Set("NOW", &atom);
+
+    atom.type = ATOM_TYPE_UINT;
+    atom.data.ptr = &Debug_Mask;
+    Var_Set("DEBUG", &atom);
+}
+
+
+// -----------------------------------------------------------------------------
+PUBLIC void Shell(void)
+//
+// Shell main loop entry point.  This runs on core1 and never returns.
+{
+    Var_Initialize();
+
+    add_vars();
+
+    shell_initialize();
+
+    while (1)
+    {
+        consume(process_buffer);
+
+        if ( Error_Posted() )
+        {
+            Error_Dump("*** Errors:\n");
+            Error_Clear();
+        }
+        tight_loop_contents();
+    }
+}
+
+// End of file: shell.c// File: variables.c
+
+#include "common.h"
+#include "variables.h"
+
+#include <string.h>
+
+#include "balloc.h"
+#include "error.h"
+#include "hashtab.h"
+
+
+PRIVATE variable_t* variable_list = NULL;   // Pointer to the list of variables.
+PRIVATE size_t variable_count = 0;          // Count of variables in the list.
+
+PRIVATE hash_table_t* hashtab = NULL;     // Use a hash table to map names to ATT_VALUE pointers for quick lookup.
+
+
+PRIVATE char* my_strdup(const char* s)
+{
+    if (!s) { return NULL; }
+
+    size_t len = strlen(s) + 1;
+    char* p = Balloc(PSRAM_Balloc, len);
+
+    if (p) { memcpy(p, s, len); }
+
+    return p;
+}
+
+
+PRIVATE variable_t* new_variable(const char* name, atom_type_t type)
+{
+    if (!variable_list || !name || !*name ||
+        type == ATOM_TYPE_UNDEFINED ||
+        variable_count >= MAX_VARIABLES) { return NULL; }
+
+    char* copy = my_strdup(name);
+    if (!copy) { return NULL; }
+
+    variable_t* var = &variable_list[variable_count];
+    memset(var, 0, sizeof(*var));
+
+    var->name = copy;
+    var->atom.type = type;
+
+    ++variable_count;
+    return var;
+}
+
+
+PUBLIC void Var_Initialize(void)
+{
+    variable_count = 0;
+    variable_list = NULL;
+    hashtab = NULL;
+
+    if (!PSRAM_Balloc)
+    {
+        POST_ERROR("Var_Initialize: PSRAM allocator is unavailable");
+        return;
+    }
+
+    variable_list = Ballocz(
+        PSRAM_Balloc,
+        MAX_VARIABLES * sizeof(*variable_list));
+
+    if (!variable_list)
+    {
+        POST_ERROR("Var_Initialize: Failed to allocate variable list");
+        return;
+    }
+
+    hashtab = Hash__Initialize(MAX_VARIABLES);
+
+    if (!hashtab)
+    {
+        variable_list = NULL;
+        POST_ERROR("Var_Initialize: Failed to initialize hash table");
+        return;
+    }
+}
+
+
+PUBLIC void Var_Set(const char* name, atom_t* value)
+{
+    if (!hashtab || !variable_list || !name || !*name || !value)
+    {
+        POST_ERROR("Var_Set: Invalid argument or uninitialized variables");
+        return;
+    }
+
+    /* Update an existing variable first. */
+    NAME hash = Hash__Lookup(hashtab, name, false);
+
+    if (hash != 0)
+    {
+        variable_t* var = Hash__Get_Value(hashtab, hash);
+
+        if (var)
+        {
+            Atom_Copy(&var->atom, value);
+            return;
+        }
+
+        /* Existing name with no associated variable: repair it below. */
+    }
+    else
+    {
+        /* Insert the name. Zero means insertion failed. */
+        hash = Hash__Lookup(hashtab, name, true);
+
+        if (hash == 0)
+        {
+            POST_ERROR("Var_Set: Failed to insert variable '%s'", name);
+            return;
+        }
+    }
+
+    variable_t* var = new_variable(name, value->type);
+
+    if (!var)
+    {
+        /* Prevent a name with no corresponding variable from remaining. */
+        Hash__Remove(hashtab, hash);
+        POST_ERROR("Var_Set: Failed to allocate variable '%s'", name);
+        return;
+    }
+
+    Atom_Copy(&var->atom, value);
+    Hash__Set_Value(hashtab, hash, var);
+}
+
+
+PUBLIC variable_t* Var_Get(const char* name)
+{
+    if (!hashtab || !name || !*name) { return NULL; }
+
+    NAME hash = Hash__Lookup(hashtab, name, false);
+
+    if (hash == 0) { return NULL; }
+
+    return Hash__Get_Value(hashtab, hash);
+}
+
+// PRIVATE variable_t* new_variable(const char* name, atom_type_t type)
+// {
+//     if (!variable_list) { return NULL; }  // Ensure the variable list is initialized.
+//     if (!name || !*name) { return NULL; }
+//     if (type == ATOM_TYPE_UNDEFINED) { return NULL; }
+//     if (variable_count >= MAX_VARIABLES) { return NULL; }
+
+//     variable_t* var = &variable_list[variable_count++];
+//     var->name = my_strdup(name);
+//     var->atom.type = type;
+
+//     return var->name ? var : NULL;
+// }
+
+
+// PUBLIC void Var_Initialize(void)
+// {
+//     hashtab = Hash__Initialize(MAX_VARIABLES);  // Initialize the name hash table.
+
+//     if (!hashtab) { POST_ERROR("Var_Initialize: Failed to initialize hash table"); }
+
+//     variable_list = Balloc(PSRAM_Balloc, MAX_VARIABLES * sizeof(variable_t));
+//     variable_count = 0;
+// }
+
+
+// PUBLIC void Var_Set(const char* name, atom_t* value)
+// {
+//     // Set the variable with the given name to the specified value.
+
+//     NAME hash = Hash__Lookup(hashtab, name, true);
+
+//     if (hash) 
+//     {
+//         variable_t* existing_var = Hash__Get_Value(hashtab, hash);
+
+//         if (existing_var) 
+//         {
+//             Atom_Copy(&existing_var->atom, value);            // Update the existing variable
+//         } 
+//         else 
+//         {
+//             variable_t* new_var = new_variable(name, value->type);
+            
+//             if (new_var) 
+//             {
+//                 Atom_Copy(&new_var->atom, value);            // Update the existing variable
+//                 Hash__Set_Value(hashtab, hash, new_var);
+//             }
+//         }
+//     }
+//     else { POST_ERROR("Var_Set: Failed to create or find variable '%s'", name); }
+// }
+
+
+// PUBLIC variable_t* Var_Get(const char* name)
+// {
+//     if (hashtab)
+//     {
+//         NAME hash = Hash__Lookup(hashtab, name, false);
+
+//         if (hash)
+//         {
+//             variable_t* var = Hash__Get_Value(hashtab, hash);
+//             return var;
+//         }
+//     }
+//     return NULL;
+// }
+
+
+// End of file: variables.c

@@ -1,1 +1,258 @@
 /.metadata/
+lexer_fixed.c
+lexer_fixed.c.bak
+lexer.c
+lexer(1).c
+lexer(1).c.bak
+parms(1).c
+parms(1).c.bak
+picopio.c
+picopio(1).c
+ws2812.c
+ControlBox/Claude-Report.docx
+starlight/all.bat
+starlight/all.txt
+starlight/bcmd.c
+starlight/beng.c
+starlight/beng.h
+starlight/btstdio.c
+starlight/btstdio.h
+starlight/CMakeLists.txt
+starlight/Common.h
+starlight/Led.c
+starlight/linequeue.c
+starlight/linequeue.h
+starlight/Morph.c
+starlight/Morph.h
+starlight/Parser.c
+starlight/picopins.c
+starlight/picopins.h
+starlight/Scene.c
+starlight/StarLight_BLOB.txt
+starlight/Starlight-Claude.docx
+starlight/starlight.c
+starlight/starlight.ld
+starlight/ws2812.c
+starlight/serial log files/COM9_2026_03_15.09.39.20.489.txt
+starlight/serial log files/COM9_2026_03_21.17.02.05.664.txt
+starlight/serial log files/COM10_2026_03_21.17.01.04.801.txt
+starlightBLE/.gitignore
+starlightBLE/io_service_led.c
+starlightBLE/io_service_led.h
+starlightBLE/io_service_pwm.c
+starlightBLE/io_service_pwm.h
+starlightBLE/io_service_strip.c
+starlightBLE/io_service_strip.h
+starlightBLE/io_service.c
+starlightBLE/io_service.h
+starlightBLE/lwipopts.h
+starlightBLE/matcher.c
+starlightBLE/matcher.h
+starlightBLE/notifier.c
+starlightBLE/notifier.h
+starlightBLE/nus_service.c
+starlightBLE/nus_service.h
+starlightBLE/parms.c
+starlightBLE/parms.h
+starlightBLE/parser.c
+starlightBLE/parser.h
+starlightBLE/picoflash.c
+starlightBLE/picoflash.h
+starlightBLE/picopins.c
+starlightBLE/picopins.h
+starlightBLE/picopio.c
+starlightBLE/picopio.c.bak
+starlightBLE/picopio.h
+starlightBLE/picopwm.c
+starlightBLE/picopwm.h
+starlightBLE/RP2040.svd
+starlightBLE/shell.c
+starlightBLE/shell.h
+starlightBLE/spsc_queue.c
+starlightBLE/spsc_queue.h
+starlightBLE/StarLight_BLOB.txt
+starlightBLE/starlight.code-workspace
+starlightBLE/starlight.ld
+starlightBLE/starlightBLE.c
+starlightBLE/ws2812.c
+starlightBLE/ws2812.h
+starlightBLE/ws2812.pio
+starlightBLE/AI/CoPilot.docx
+starlightBLE/OLD/all.bat
+starlightBLE/OLD/all.txt
+starlightBLE/OLD/bcmd.c
+starlightBLE/OLD/bcmd.h
+starlightBLE/OLD/beng.c
+starlightBLE/OLD/beng.h
+starlightBLE/OLD/blob_dump.c
+starlightBLE/OLD/blob.c
+starlightBLE/OLD/blob.h
+starlightBLE/OLD/btstdio.c
+starlightBLE/OLD/btstdio.h
+starlightBLE/OLD/bvar_internal.c
+starlightBLE/OLD/bvar_internal.h
+starlightBLE/OLD/bvar.c
+starlightBLE/OLD/bvar.h
+starlightBLE/OLD/FlashBlob.c
+starlightBLE/OLD/FlashBlob.h
+starlightBLE/OLD/io_service.c.copy
+starlightBLE/OLD/led.c
+starlightBLE/OLD/led.h
+starlightBLE/OLD/linequeue.c
+starlightBLE/OLD/linequeue.h
+starlightBLE/OLD/matcher.c
+starlightBLE/OLD/matcher.h
+starlightBLE/OLD/morph.c
+starlightBLE/OLD/morph.h
+starlightBLE/OLD/obled.c
+starlightBLE/OLD/obled.h
+starlightBLE/OLD/parms.c.bak
+starlightBLE/OLD/parms.Copy
+starlightBLE/OLD/parms.Copy2
+starlightBLE/OLD/parser.c
+starlightBLE/OLD/parser.h
+starlightBLE/OLD/scene.c
+starlightBLE/OLD/scene.h
+starlightBLE/OLD/shifter.c
+starlightBLE/OLD/shifter.h
+starlightBLE/OLD/spi_map.c
+starlightBLE/OLD/spi_map.h
+starlightBLE/OLD/spi.c
+starlightBLE/OLD/spi.h
+starlightBLE/OLD/stack.c
+starlightBLE/OLD/stack.h
+starlightBLE/OLD/Starlight-Claude.docx
+starlightBLE/OLD/trace.c
+starlightBLE/OLD/trace.h
+starlightBLE/OLD/ws2812.c
+starlightBLE/OLD/ws2812.c.bak
+starlightBLE/OLD/ws2812.h
+starlightBLE/OLD/ws2812.pio
+starlightBLE2W/AI-Report-2.docx
+starlightBLE2W/AI-Reports-3.docx
+starlightBLE2W/AI-Reports.docx
+starlightBLE2W/All.bat
+starlightBLE2W/all.txt
+starlightBLE2W/bump_sw_rev-old.py
+starlightBLE2W/Claude-Report.docx
+starlightBLE2W/evaluator.c
+starlightBLE2W/hashtab(1).c
+starlightBLE2W/JustParse.bat
+starlightBLE2W/lexer(1).c
+starlightBLE2W/notifier-claude.c
+starlightBLE2W/parser.c
+starlightBLE2W/StarLight_BLOB.txt
+starlightBLE2W/TestSuite.ABL
+starlightBLE2W/watcher-claude.c
+starlightBLE2W/watcher-claude.c.bak
+starlightBLE2W/StartLightBLE2W/.gitignore
+starlightBLE2W/StartLightBLE2W/dev_info_service.c.bak
+starlightBLE2W/StartLightBLE2W/pico_sdk_import.cmake
+starlightBLE2W/StartLightBLE2W/picoflash.c
+starlightBLE2W/StartLightBLE2W/startlightBLE2W.ld
+starlightBLE2W/StartLightBLE2W/.vscode/c_cpp_properties.json
+starlightBLE2W/StartLightBLE2W/.vscode/cmake-kits.json
+starlightBLE2W/StartLightBLE2W/.vscode/extensions.json
+starlightBLE2W/StartLightBLE2W/.vscode/launch.json
+starlightBLE2W/StartLightBLE2W/.vscode/settings.json
+starlightBLE2W/StartLightBLE2W/.vscode/tasks.json
+starlightBLE2W/StartLightBLE2W/docs/atom-grammar.txt
+starlightBLE2W/StartLightBLE2W/docs/Command_Line_Grammar.txt
+starlightBLE2W/StartLightBLE2W/docs/Lex Formal Spec.docx
+starlightBLE2W/StartLightBLE2W/docs/Lex Grammar.txt
+starlightBLE2W/StartLightBLE2W/docs/StarLight_BLOB.txt
+starlightBLE2W/StartLightBLE2W/headers/cmd_if copy 2.h
+starlightBLE2W/StartLightBLE2W/tools/bump_sw_rev.py
+starlightBLE2W - Checkpoint/All.bat
+starlightBLE2W - Checkpoint/all.txt
+starlightBLE2W - Checkpoint/StartLightBLE2W/.gitignore
+starlightBLE2W - Checkpoint/StartLightBLE2W/atom-grammar.txt
+starlightBLE2W - Checkpoint/StartLightBLE2W/atom.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/balloc.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/BLECore.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/CMakeLists.txt
+starlightBLE2W - Checkpoint/StartLightBLE2W/Command_Line_Grammar.txt
+starlightBLE2W - Checkpoint/StartLightBLE2W/command.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/commands.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/config.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/debug_pin.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/dev_info_service.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/error.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/evaluator.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/evaluator.c.bak
+starlightBLE2W - Checkpoint/StartLightBLE2W/hashtab.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/hashtab.c.bak
+starlightBLE2W - Checkpoint/StartLightBLE2W/heap.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/io_service_bus.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/io_service_gpio.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/io_service_led.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/io_service_pwm.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/io_service_strip.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/io_service.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/Lex Formal Spec.docx
+starlightBLE2W - Checkpoint/StartLightBLE2W/Lex Grammar.txt
+starlightBLE2W - Checkpoint/StartLightBLE2W/lexer_old.c.xxx
+starlightBLE2W - Checkpoint/StartLightBLE2W/lexer.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/notifier.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/nus_service.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/parser_old.c.xxx
+starlightBLE2W - Checkpoint/StartLightBLE2W/parser.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/pico_sdk_import.cmake
+starlightBLE2W - Checkpoint/StartLightBLE2W/picoflash.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/picopins.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/picopio.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/picopwm.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/psram.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/shell.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/spsc_queue.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/StarLight_BLOB.txt
+starlightBLE2W - Checkpoint/StartLightBLE2W/StartLightBLE2W.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/startlightBLE2W.ld
+starlightBLE2W - Checkpoint/StartLightBLE2W/var_list.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/variables.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/watcher.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/ws2812.c
+starlightBLE2W - Checkpoint/StartLightBLE2W/ws2812.pio
+starlightBLE2W - Checkpoint/StartLightBLE2W/.vscode/c_cpp_properties.json
+starlightBLE2W - Checkpoint/StartLightBLE2W/.vscode/cmake-kits.json
+starlightBLE2W - Checkpoint/StartLightBLE2W/.vscode/extensions.json
+starlightBLE2W - Checkpoint/StartLightBLE2W/.vscode/launch.json
+starlightBLE2W - Checkpoint/StartLightBLE2W/.vscode/settings.json
+starlightBLE2W - Checkpoint/StartLightBLE2W/.vscode/tasks.json
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/atom.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/balloc.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/BLECore.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/btstack_config.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/command.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/common.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/config.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/debug_pin.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/debug.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/dev_info_service.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/error.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/evaluator.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/hashtab.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/heap.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/io_service_bus.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/io_service_gpio.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/io_service_led.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/io_service_pwm.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/io_service_strip.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/io_service.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/lexer.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/lwipopts.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/magic.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/notifier.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/nus_service.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/parser.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/picoflash.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/picopins.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/picopio.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/picopwm.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/psram.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/shell.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/spsc_queue.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/var_list.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/variables.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/watcher.h
+starlightBLE2W - Checkpoint/StartLightBLE2W/headers/ws2812.h

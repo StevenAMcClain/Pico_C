@@ -1,0 +1,566 @@
+// File: evaluator.c
+//
+
+#include "common.h"
+#include "evaluator.h"
+
+#include "parser.h"
+#include "atom.h"
+#include "command.h"
+#include "variables.h"
+#include "error.h"
+
+// -----------------------------------------------------------------------------
+// Evaluation model
+//
+// - Expressions are evaluated to a single atom_t value.
+// - All intermediate values are allocated from a provided balloc heap.
+// - Commands receive their evaluated argument list as atom_t[].
+// -----------------------------------------------------------------------------
+
+typedef struct
+{
+    balloc_h heap;
+
+} eval_context_t;
+
+
+// Allocate a new atom on the eval heap and initialize magic.
+PRIVATE atom_t *eval_new_atom(eval_context_t *E)
+{
+    atom_t *a = Balloc(E->heap, sizeof(atom_t));
+    if (!a)
+    {
+        POST_ERROR("Out of memory (eval atom)");
+        return NULL;
+    }
+    Atom_Zap(a);
+    return a;
+}
+
+
+// Copy an existing atom into a new one (for value semantics).
+// PRIVATE atom_t *eval_clone_atom(eval_context_t *E, const atom_t *src)
+// {
+//     atom_t *a = eval_new_atom(E);
+//     if (!a) return NULL;
+//     Atom_Copy(a, (atom_t *)src);
+//     return a;
+// }
+
+
+// Promote WORD/VARIABLE/COMMAND/etc. to a value atom if needed.
+// For now, variables are dereferenced, commands are not evaluated here.
+PRIVATE atom_t *eval_resolve_atom(eval_context_t *E, const atom_t *a)
+{
+    UNUSED(E);
+
+    if (!a) return NULL;
+
+    switch (a->type)
+    {
+        case ATOM_TYPE_VARIABLE:
+        {
+            volatile variable_t *var = a->data.ptr;
+            if (!var)
+            {
+                POST_ERROR("Variable is NULL");
+                return NULL;
+            }
+            return (atom_t *)&var->atom;   // assumes variable_t has atom member
+        }
+
+        default:
+            return (atom_t *)a;
+    }
+}
+
+
+// Numeric helpers: coerce to double for mixed arithmetic.
+PRIVATE bool eval_to_double(const atom_t *a, double *out)
+{
+    if (!a || !out) return false;
+
+    switch (a->type)
+    {
+        case ATOM_TYPE_INT:
+            *out = (double)a->data.i;
+            return true;
+
+        case ATOM_TYPE_UINT:
+            *out = (double)a->data.ui;
+            return true;
+
+        case ATOM_TYPE_BYTE:
+            *out = (double)a->data.b;
+            return true;
+
+        case ATOM_TYPE_FLOAT:
+            *out = (double)a->data.f;
+            return true;
+
+        default:
+            POST_ERROR("Non-numeric atom in arithmetic");
+            return false;
+    }
+}
+
+
+// Create a numeric result atom from double (prefers INT when exact).
+PRIVATE atom_t *eval_from_double(eval_context_t *E, double v)
+{
+    atom_t *a = eval_new_atom(E);
+    if (!a) return NULL;
+
+    // Try to store as INT if it is an exact integer and fits.
+    if (v >= (double)INT32_MIN && v <= (double)INT32_MAX)
+    {
+        double r = (double)(int32_t)v;
+        if (r == v)
+        {
+            a->type = ATOM_TYPE_INT;
+            a->data.i = (int32_t)v;
+            return a;
+        }
+    }
+
+    a->type = ATOM_TYPE_FLOAT;
+    a->data.f = (FLOAT_TYPE)v;
+    return a;
+}
+
+
+// Boolean helper: treat non-zero as true.
+PRIVATE bool eval_to_bool(const atom_t *a)
+{
+    if (!a) return false;
+
+    switch (a->type)
+    {
+        case ATOM_TYPE_INT:   return a->data.i != 0;
+        case ATOM_TYPE_UINT:  return a->data.ui != 0;
+        case ATOM_TYPE_BYTE:  return a->data.b != 0;
+        case ATOM_TYPE_FLOAT: return a->data.f != 0.0f;
+        default:              return false;
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// Forward declaration
+// -----------------------------------------------------------------------------
+PRIVATE atom_t *eval_expr(eval_context_t *E, const expression_t *expr);
+
+
+// Evaluate a child that may be an atom_t* or an expression_t*.
+PRIVATE atom_t *eval_child(eval_context_t *E, const atom_t *child)
+{
+    if (!child) return NULL;
+
+    if (((const expression_t *)child)->magic == EXPR_MAGIC)
+    {
+        return eval_expr(E, (const expression_t *)child);
+    }
+    else
+    {
+        return eval_resolve_atom(E, child);
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// Core expression evaluator
+// -----------------------------------------------------------------------------
+PRIVATE atom_t *eval_expr(eval_context_t *E, const expression_t *expr)
+{
+    if (!expr)
+    {
+        POST_ERROR("Eval: null expression");
+        return NULL;
+    }
+
+    // Command expression: lhs = command atom, args = expr_list_t*
+    if (expr->op == OP_COMMAND)
+    {
+        const atom_t *cmd_atom = expr->lhs;
+        if (!cmd_atom || cmd_atom->type != ATOM_TYPE_COMMAND)
+        {
+            POST_ERROR("Eval: command expression without command atom");
+            return NULL;
+        }
+
+        volatile command_t *cmd = cmd_atom->data.ptr;
+        if (!cmd)
+        {
+            POST_ERROR("Eval: NULL command pointer");
+            return NULL;
+        }
+
+        // Count arguments
+        size_t count = 0;
+        for (const expr_list_t *arg = expr->args; arg; arg = arg->next)
+            ++count;
+
+        // Allocate parameter array
+        atom_t *params = NULL;
+        if (count)
+        {
+            params = Balloc(E->heap, sizeof(atom_t) * count);
+            if (!params)
+            {
+                POST_ERROR("Out of memory (command params)");
+                return NULL;
+            }
+        }
+
+        // Evaluate each argument
+        size_t idx = 0;
+        for (const expr_list_t *arg = expr->args; arg; arg = arg->next, ++idx)
+        {
+            atom_t *val = eval_expr(E, arg->expr);
+            if (!val)
+            {
+                POST_ERROR("Eval: command arg failed");
+                return NULL;
+            }
+            Atom_Copy(&params[idx], val);
+        }
+
+        // Run command (no return value in this model)
+        Command_Run((command_t *)cmd, count, params);
+
+        // Commands currently return no value; could be extended later.
+        return NULL;
+    }
+
+    // Non-command expression: binary/unary operators.
+    atom_t *lhs = eval_child(E, expr->lhs);
+    atom_t *rhs = eval_child(E, expr->rhs);
+
+    switch (expr->op)
+    {
+        // Unary operators: lhs == NULL, rhs holds operand.
+        case OP_NEG:
+        case OP_POS:
+        case OP_NOT:
+        case OP_BITNOT:
+        {
+            if (!rhs)
+            {
+                POST_ERROR("Eval: unary operator missing operand");
+                return NULL;
+            }
+
+            if (expr->op == OP_NOT)
+            {
+                bool b = !eval_to_bool(rhs);
+                atom_t *r = eval_new_atom(E);
+                if (!r) return NULL;
+                r->type = ATOM_TYPE_INT;
+                r->data.i = b ? 1 : 0;
+                return r;
+            }
+
+            if (expr->op == OP_BITNOT)
+            {
+                if (rhs->type != ATOM_TYPE_INT && rhs->type != ATOM_TYPE_UINT && rhs->type != ATOM_TYPE_BYTE)
+                {
+                    POST_ERROR("Eval: bitwise ~ on non-integer");
+                    return NULL;
+                }
+
+                atom_t *r = eval_new_atom(E);
+                if (!r) return NULL;
+
+                r->type = rhs->type;
+                if (rhs->type == ATOM_TYPE_INT)   r->data.i  = ~rhs->data.i;
+                else if (rhs->type == ATOM_TYPE_UINT) r->data.ui = ~rhs->data.ui;
+                else                                r->data.b  = (uint8_t)~rhs->data.b;
+                return r;
+            }
+
+            // Unary +/-
+            double v;
+            if (!eval_to_double(rhs, &v)) return NULL;
+
+            if (expr->op == OP_NEG) v = -v;
+            // OP_POS leaves v unchanged
+
+            return eval_from_double(E, v);
+        }
+
+        // Arithmetic
+        case OP_ADD:
+        case OP_SUB:
+        case OP_MUL:
+        case OP_DIV:
+        case OP_MOD:
+        {
+            double lv, rv;
+            if (!eval_to_double(lhs, &lv)) return NULL;
+            if (!eval_to_double(rhs, &rv)) return NULL;
+
+            double r = 0.0;
+
+            switch (expr->op)
+            {
+                case OP_ADD: r = lv + rv; break;
+                case OP_SUB: r = lv - rv; break;
+                case OP_MUL: r = lv * rv; break;
+                case OP_DIV:
+                    if (rv == 0.0)
+                    {
+                        POST_ERROR("Eval: divide by zero");
+                        return NULL;
+                    }
+                    r = lv / rv;
+                    break;
+                case OP_MOD:
+                    // Mod on integers only
+                    if (lhs->type != ATOM_TYPE_INT || rhs->type != ATOM_TYPE_INT)
+                    {
+                        POST_ERROR("Eval: mod requires int operands");
+                        return NULL;
+                    }
+                    r = (double)(lhs->data.i % rhs->data.i);
+                    break;
+                default:
+                    break;
+            }
+
+            return eval_from_double(E, r);
+        }
+
+        // Shift
+        case OP_SHL:
+        case OP_SHR:
+        {
+            if (!lhs || !rhs)
+            {
+                POST_ERROR("Eval: shift missing operand");
+                return NULL;
+            }
+
+            if (lhs->type != ATOM_TYPE_INT && lhs->type != ATOM_TYPE_UINT)
+            {
+                POST_ERROR("Eval: shift requires integer lhs");
+                return NULL;
+            }
+
+            if (rhs->type != ATOM_TYPE_INT && rhs->type != ATOM_TYPE_UINT && rhs->type != ATOM_TYPE_BYTE)
+            {
+                POST_ERROR("Eval: shift requires integer rhs");
+                return NULL;
+            }
+
+            uint32_t v = (lhs->type == ATOM_TYPE_INT) ? (uint32_t)lhs->data.i : lhs->data.ui;
+            uint32_t s = (rhs->type == ATOM_TYPE_INT) ? (uint32_t)rhs->data.i :
+                         (rhs->type == ATOM_TYPE_UINT) ? rhs->data.ui : rhs->data.b;
+
+            atom_t *r = eval_new_atom(E);
+            if (!r) return NULL;
+
+            r->type = ATOM_TYPE_UINT;
+            r->data.ui = (expr->op == OP_SHL) ? (v << s) : (v >> s);
+            return r;
+        }
+
+        // Relational
+        case OP_LT:
+        case OP_LE:
+        case OP_GT:
+        case OP_GE:
+        {
+            double lv, rv;
+            if (!eval_to_double(lhs, &lv)) return NULL;
+            if (!eval_to_double(rhs, &rv)) return NULL;
+
+            bool b = false;
+
+            switch (expr->op)
+            {
+                case OP_LT: b = (lv <  rv); break;
+                case OP_LE: b = (lv <= rv); break;
+                case OP_GT: b = (lv >  rv); break;
+                case OP_GE: b = (lv >= rv); break;
+                default:    break;
+            }
+
+            atom_t *r = eval_new_atom(E);
+            if (!r) return NULL;
+            r->type = ATOM_TYPE_INT;
+            r->data.i = b ? 1 : 0;
+            return r;
+        }
+
+        // Equality
+        case OP_EQ:
+        case OP_NE:
+        {
+            double lv, rv;
+            if (!eval_to_double(lhs, &lv)) return NULL;
+            if (!eval_to_double(rhs, &rv)) return NULL;
+
+            bool b = (lv == rv);
+            if (expr->op == OP_NE) b = !b;
+
+            atom_t *r = eval_new_atom(E);
+            if (!r) return NULL;
+            r->type = ATOM_TYPE_INT;
+            r->data.i = b ? 1 : 0;
+            return r;
+        }
+
+        // Bitwise
+        case OP_AND:
+        case OP_XOR:
+        case OP_OR:
+        {
+            if (!lhs || !rhs)
+            {
+                POST_ERROR("Eval: bitwise missing operand");
+                return NULL;
+            }
+
+            if (lhs->type != ATOM_TYPE_INT && lhs->type != ATOM_TYPE_UINT &&
+                rhs->type != ATOM_TYPE_INT && rhs->type != ATOM_TYPE_UINT)
+            {
+                POST_ERROR("Eval: bitwise requires integer operands");
+                return NULL;
+            }
+
+            uint32_t lv = (lhs->type == ATOM_TYPE_INT) ? (uint32_t)lhs->data.i : lhs->data.ui;
+            uint32_t rv = (rhs->type == ATOM_TYPE_INT) ? (uint32_t)rhs->data.i : rhs->data.ui;
+
+            atom_t *r = eval_new_atom(E);
+            if (!r) return NULL;
+
+            r->type = ATOM_TYPE_UINT;
+
+            switch (expr->op)
+            {
+                case OP_AND: r->data.ui = lv & rv; break;
+                case OP_XOR: r->data.ui = lv ^ rv; break;
+                case OP_OR:  r->data.ui = lv | rv; break;
+                default:     break;
+            }
+            return r;
+        }
+
+        // Logical
+        case OP_LAND:
+        case OP_LOR:
+        {
+            bool lb = eval_to_bool(lhs);
+            bool rb = eval_to_bool(rhs);
+
+            bool b = (expr->op == OP_LAND) ? (lb && rb) : (lb || rb);
+
+            atom_t *r = eval_new_atom(E);
+            if (!r) return NULL;
+            r->type = ATOM_TYPE_INT;
+            r->data.i = b ? 1 : 0;
+            return r;
+        }
+
+        // Assignment and compound assignment
+        case OP_ASSIGN:
+        case OP_ADD_ASSIGN:
+        case OP_SUB_ASSIGN:
+        case OP_MUL_ASSIGN:
+        case OP_DIV_ASSIGN:
+        case OP_SHL_ASSIGN:
+        case OP_SHR_ASSIGN:
+        case OP_AND_ASSIGN:
+        case OP_XOR_ASSIGN:
+        case OP_OR_ASSIGN:
+        {
+            // For now, only variables on LHS are supported.
+            if (!expr->lhs || expr->lhs->type != ATOM_TYPE_VARIABLE)
+            {
+                POST_ERROR("Eval: assignment requires variable lhs");
+                return NULL;
+            }
+
+            volatile variable_t *var = expr->lhs->data.ptr;
+            if (!var)
+            {
+                POST_ERROR("Eval: NULL variable in assignment");
+                return NULL;
+            }
+
+            volatile atom_t *dst = &var->atom;
+            atom_t *src = rhs;
+
+            if (!src)
+            {
+                POST_ERROR("Eval: assignment missing rhs");
+                return NULL;
+            }
+
+            // Simple assignment: copy rhs into variable.
+            if (expr->op == OP_ASSIGN)
+            {
+                Atom_Copy(dst, src);
+                return dst;
+            }
+
+            // Compound assignment: evaluate dst op= src.
+            expression_t tmp;
+            tmp.magic = EXPR_MAGIC;
+            tmp.lhs   = dst;
+            tmp.rhs   = src;
+
+            switch (expr->op)
+            {
+                case OP_ADD_ASSIGN: tmp.op = OP_ADD; break;
+                case OP_SUB_ASSIGN: tmp.op = OP_SUB; break;
+                case OP_MUL_ASSIGN: tmp.op = OP_MUL; break;
+                case OP_DIV_ASSIGN: tmp.op = OP_DIV; break;
+                case OP_SHL_ASSIGN: tmp.op = OP_SHL; break;
+                case OP_SHR_ASSIGN: tmp.op = OP_SHR; break;
+                case OP_AND_ASSIGN: tmp.op = OP_AND; break;
+                case OP_XOR_ASSIGN: tmp.op = OP_XOR; break;
+                case OP_OR_ASSIGN:  tmp.op = OP_OR;  break;
+                default:            tmp.op = OP_UNKNOWN; break;
+            }
+
+            atom_t *res = eval_expr(E, &tmp);
+            if (!res) return NULL;
+
+            Atom_Copy(dst, res);
+            return dst;
+        }
+
+        default:
+            POST_ERROR("Eval: unsupported operator %d", expr->op);
+            return NULL;
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// Public API
+// -----------------------------------------------------------------------------
+
+PUBLIC atom_t *Eval_Expression(balloc_h heap, const expression_t *expr)
+{
+    eval_context_t E = { .heap = heap };
+    return eval_expr(&E, expr);
+}
+
+
+PUBLIC atom_t *Eval_Expr_List(balloc_h heap, const expr_list_t *list)
+{
+    eval_context_t E = { .heap = heap };
+    atom_t *last = NULL;
+
+    while (list)
+    {
+        last = eval_expr(&E, list->expr);
+        list = list->next;
+    }
+    return last;    // return value of last expression
+}
+
+// End of file: evaluator.c

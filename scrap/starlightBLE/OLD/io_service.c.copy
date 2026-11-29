@@ -1,0 +1,662 @@
+// File: io_service.c
+
+#include "common.h"
+#include "io_service.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <bluetooth.h>
+#include <ble/att_db_util.h>
+
+#include "config.h"
+#include "debug_pin.h"
+#include "error.h"
+#include "picopins.h"
+#include "picopwm.h"
+
+#include "io_service_bus.h"
+#include "io_service_gpio.h"
+#include "io_service_led.h"
+#include "io_service_pwm.h"
+
+
+#define ATT_DESC_CHARACTERISTIC_USER_DESCRIPTION     0x2901
+#define ATT_DESC_CHARACTERISTIC_PRESENTATION_FORMAT  0x2904
+#define ATT_DESC_CLIENT_CHARACTERISTIC_CONFIGURATION 0x2902
+
+#define MAX_ATT_VALUES 20
+
+ATT_VALUE Att_Values[MAX_ATT_VALUES] = {0};
+ATT_VALUE* Att_Values_LastPtr = Att_Values;
+
+
+ATT_VALUE* Att_Values_Find(handle_t handle)
+{
+    ATT_VALUE* ptr = Att_Values;
+
+    while (ptr < Att_Values_LastPtr)
+    {
+        if (ptr->handle == handle)
+        {
+            return ptr;
+        }
+        ptr++;
+    }
+    return NULL;
+}
+
+// extern bool IOSERV_Write_GPIO(ATT_VALUE* att_value, uint32_t val);
+// extern uint16_t IOSERV_Read_GPIO(ATT_VALUE* att_value, uint8_t* value, uint16_t value_len);
+
+// PRIVATE bool write_output(ATT_VALUE* att_value, uint32_t val)
+// {
+//     if (att_value->iohandle)
+//     {
+//         int pin = (uint)att_value->iohandle;
+
+//         printf("%s: <OUT> pin %d, value %d\n", __func__, pin, val);
+//         gpio_put(pin, val);
+//         return true;
+//     }
+//     else { printf("%s: no io handle!", __func__); }
+
+//     return false;
+// }
+
+
+// PRIVATE bool write_pwm(ATT_VALUE* att_value, uint32_t val)
+// {
+//     bool result = false;
+
+//     if (att_value->iohandle)
+//     {
+//         int pin = (uint)att_value->iohandle;
+
+// //                    printf("P%d\n", val);
+// //                    printf("%s: <PWM> pin %d, value %d\n", __func__, pin, val);
+//         PicoPWM_Set_Bright(pin, val);
+//         result = true;
+//     }
+//     else { printf("%s: no io handle!", __func__); }
+
+//     return result;
+// }
+
+
+// PRIVATE bool write_bus(ATT_VALUE* att_value, uint32_t val)
+// {
+//     bool result = false;
+
+//     if (att_value->iohandle)
+//     {
+//         uint8_t* pins = (uint8_t*)att_value->iohandle;
+
+//         printf("%s: IOTYPE_BUS val %X\n", __func__, val);                    
+
+//         uint32_t mask = 0x00000001;
+//         int i;
+//         for (i=0; i < 32; ++i)
+//         {
+//             if (*pins == BAD_PIN) { break; }
+
+//             gpio_put(*pins, (val & mask));
+//             printf("__Pin %d, val %d\n", *pins, (val & mask));
+//             result = true;
+
+//             mask <<= 1;
+//             ++pins;
+//         }
+//     }
+//     else { printf("%s: no io handle!", __func__); }
+
+//     return result;
+// }
+
+
+// PRIVATE bool write_led(ATT_VALUE* att_value, uint32_t val)
+// {
+//     bool result = false;
+
+//     if (att_value->iohandle)
+//     {
+//         uint32_t pins = (uint32_t)att_value->iohandle;
+
+//         uint8_t   red_pin =  pins        & 0xFF;
+//         uint8_t green_pin = (pins >> 8)  & 0xFF;
+//         uint8_t  blue_pin = (pins >> 16) & 0xFF;
+//         uint8_t white_pin = (pins >> 24) & 0xFF;
+
+//         uint8_t   red_val =  val        & 0xFF;
+//         uint8_t green_val = (val >> 8)  & 0xFF;
+//         uint8_t  blue_val = (val >> 16) & 0xFF;
+//         uint8_t white_val = (val >> 24) & 0xFF;
+
+//         if (  red_pin != BAD_PIN)   { PicoPWM_Set_Bright(  red_pin,   red_val); result = true; }
+//         if (green_pin != BAD_PIN)   { PicoPWM_Set_Bright(green_pin, green_val); result = true; }
+//         if ( blue_pin != BAD_PIN)   { PicoPWM_Set_Bright( blue_pin,  blue_val); result = true; }
+//         if (white_pin != BAD_PIN)   { PicoPWM_Set_Bright(white_pin, white_val); result = true; }
+//     }
+//     else { printf("%s: no io handle!", __func__); }
+
+//     return result;
+// }
+
+PUBLIC ATT_VALUE* Att_Values_Add(handle_t handle, uint8_t* name, IOTYPE type, void* iohandle, uint16_t value_len, uint8_t* value)
+{
+    ATT_VALUE* ptr = NULL;
+
+    if (Att_Values_LastPtr < &Att_Values[MAX_ATT_VALUES])
+    {
+        ptr = Att_Values_LastPtr++;
+
+        ptr->handle = handle;
+        if (name && *name)
+        {
+            strncpy(ptr->name, name, sizeof(ptr->name)-1);
+            ptr->name[sizeof(ptr->name)-1] = 0;
+        }
+        ptr->type = type;
+        ptr->iohandle = iohandle;
+        ptr->value_len = value_len;
+        ptr->value = value;
+    }
+    return ptr;
+}
+
+#define BUILD_VAL(value) (value)[0]
+#define BUILD_2_VAL(value) ((value)[0] + ((value)[1] << 8))
+#define BUILD_4_VAL(value) ((value)[0] + ((value)[1] << 8) + ((value)[2] << 16) + ((value)[3] << 24))
+
+
+bool Att_Apply_Write(handle_t handle, const uint8_t* value, uint16_t value_len)
+{
+    bool got_one = false;
+    ATT_VALUE* att_value = Att_Values_Find(handle);
+
+    if (att_value)
+    {
+        uint32_t val;
+             if (value_len == 1) { val = BUILD_VAL(value); }
+        else if (value_len == 2) { val = BUILD_2_VAL(value); }
+        else if (value_len == 4) { val = BUILD_4_VAL(value); }
+        else 
+        {
+            POST_ERROR("invalid len expect 1,2,4 got %d", value_len);
+            return false;
+        }
+
+        switch (att_value->type)
+        {
+            case IOTYPE_OUTPUT:
+            {
+                got_one = IOServ_GPIO_Output.write(att_value, val);
+
+                // if (att_value->iohandle)
+                // {
+                //     int pin = (uint)att_value->iohandle;
+
+                //     printf("%s: <OUT> pin %d, value %u\n", __func__, pin, val);
+                //     gpio_put(pin, val);
+                //     got_one = true;
+                // }
+                // else { printf("%s: no io handle!", __func__); }
+                break;            
+            }
+            case IOTYPE_PWM:
+            {
+                got_one = IOServ_PWM.write(att_value, val);
+//                got_one = write_pwm(att_value, val);
+//                 if (att_value->iohandle)
+//                 {
+//                     int pin = (uint)att_value->iohandle;
+
+// //                    printf("P%d\n", val);
+// //                    printf("%s: <PWM> pin %d, value %d\n", __func__, pin, val);
+//                     PicoPWM_Set_Bright(pin, val);
+//                     got_one = true;
+//                 }
+//                 else { printf("%s: no io handle!", __func__); }
+                break;
+            }
+            case IOTYPE_BUS:
+            {
+                got_one = IOServ_Bus.write(att_value, val);
+//                got_one = write_bus(att_value, val);
+                // if (att_value->iohandle)
+                // {
+                //     uint8_t* pins = (uint8_t*)att_value->iohandle;
+
+                //     printf("%s: IOTYPE_BUS val %X\n", __func__, val);                    
+
+                //     uint32_t mask = 0x00000001;
+                //     int i;
+                //     for (i=0; i < 32; ++i)
+                //     {
+                //         if (*pins == BAD_PIN) { break; }
+
+                //         gpio_put(*pins, (val & mask));
+                //         printf("__Pin %d, val %d\n", *pins, (val & mask));
+                //         got_one = true;
+
+                //         mask <<= 1;
+                //         ++pins;
+                //     }
+                // }
+                // else { printf("%s: no io handle!", __func__); }
+                break;
+            }
+            case IOTYPE_LED:
+            {
+                got_one = IOServ_Led.write(att_value, val);
+//                got_one = write_led(att_value, val);
+//                 if (att_value->iohandle)
+//                 {
+//                     uint32_t pins = (uint32_t)att_value->iohandle;
+
+//                     uint8_t   red_pin =  pins        & 0xFF;
+//                     uint8_t green_pin = (pins >> 8)  & 0xFF;
+//                     uint8_t  blue_pin = (pins >> 16) & 0xFF;
+//                     uint8_t white_pin = (pins >> 24) & 0xFF;
+
+// //                    printf("%s: IOTYPE_LED val %X\n", __func__, val);                    
+
+//                     uint8_t   red_val =  val        & 0xFF;
+//                     uint8_t green_val = (val >> 8)  & 0xFF;
+//                     uint8_t  blue_val = (val >> 16) & 0xFF;
+//                     uint8_t white_val = (val >> 24) & 0xFF;
+
+//                     if (  red_pin != BAD_PIN)   { PicoPWM_Set_Bright(  red_pin,   red_val); got_one = true; }
+//                     if (green_pin != BAD_PIN)   { PicoPWM_Set_Bright(green_pin, green_val); got_one = true; }
+//                     if ( blue_pin != BAD_PIN)   { PicoPWM_Set_Bright( blue_pin,  blue_val); got_one = true; }
+//                     if (white_pin != BAD_PIN)   { PicoPWM_Set_Bright(white_pin, white_val); got_one = true; }
+//                 }
+//                 else { printf("%s: no io handle!", __func__); }
+                break;
+            }
+            default:
+            {
+                printf("%s: can't handle iotype %d!\n", __func__, att_value->type);
+                break;
+            }
+        }
+    }
+    else { printf("%s: no att_value!", __func__); }
+
+    return got_one;
+}
+
+
+uint16_t Att_Apply_Read(handle_t handle, uint8_t* value, uint16_t value_len)
+{
+    uint16_t rval = 0;
+    ATT_VALUE* att_value = Att_Values_Find(handle);
+
+    if (att_value)
+    {
+        switch (att_value->type)
+        {
+            case IOTYPE_INPUT:
+            {
+                rval = IOServ_GPIO_Input.read(att_value, value, value_len);
+                break;            
+            }
+            case IOTYPE_OUTPUT:
+            {
+                rval = IOServ_GPIO_Output.read(att_value, value, value_len);
+                //  if (att_value->iohandle)
+                // {
+                //     if (value)
+                //     {
+                //         int pin = (uint)att_value->iohandle;
+                //         int val = gpio_get(pin);
+
+                //         printf("%s: <IN> pin %d, value %d\n", __func__, pin, val);
+                //         value[0] = val;
+                //     }
+                //     rval = 1;   // One byte value.
+                // }
+                // else { POST_ERROR("no io handle!"); }
+                break;            
+            }
+            case IOTYPE_PWM:
+            {
+                rval = IOServ_PWM.read(att_value, value, value_len);
+                // if (att_value->iohandle)
+                // {
+                //     int pin = (uint)att_value->iohandle;
+                //     int val = PicoPWM_Get_Bright(pin);
+
+                //     printf("%s: <PWM> pin %d, value %d, value_len %d\n", __func__, pin, val, value_len);
+
+                //     value[0] = val;
+                //     value[1] = (val >> 8) & 0xFF;
+                //     rval = 2;   // Two byte value.
+                // }
+                // else { POST_ERROR("no io handle!"); }
+                break;
+            }
+            case IOTYPE_BUS:
+            {
+                // if (att_value->iohandle)
+                // {
+                //     uint8_t* pins = (uint8_t*)att_value->iohandle;
+                //     uint32_t val = 0;
+
+                //     uint32_t mask = 0x00000001;
+                //     int i;
+                //     for (i=0; i < 32; ++i)
+                //     {
+                //         if (*pins == BAD_PIN) { break; }
+
+                //         val |= gpio_get(*pins) ? mask : 0;
+
+                //         mask <<= 1;
+                //         ++pins;
+                //     }
+
+                //     printf("%s: <BUS> value %x\n", __func__, val);
+                //     value[0] = val;
+                //     value[1] = (val >> 8) & 0xFF;
+                //     rval = 2;   // Two byte value.
+                // }
+                // else { printf("%s: no io handle!", __func__); }
+                break;
+            }
+            default:
+            {
+                POST_ERROR("can't handle iotype %d!\n", att_value->type);
+                break;
+            }
+        }
+    }
+    else { POST_ERROR("no att_value!"); }
+
+    return rval;
+}
+
+
+// -----------------------------------------------------------------------------
+// Buffers and handles
+// -----------------------------------------------------------------------------
+
+handle_t io_value_handle = 0;
+
+
+PRIVATE uint8_t* next_uuid(void)
+{
+    static uint8_t  _uuid[16] = { 0x1E, 0x00, 0x00, 0xFF, 0xB5, 0xA3, 0xF3, 0x93, 0xE0, 0xA9, 0xE5, 0x0E, 0x24, 0xDC, 0xCA, 0x9E };
+    ++_uuid[3];
+    return _uuid;
+}
+
+
+// const uint8_t gpio_presentation_format[] = 
+// {
+//     0x01,       // format = Boolean
+//     0x00,       // exponent
+//     0x00, 0x00, // unit = none
+//     0x01,       // namespace = Bluetooth SIG
+//     0x00, 0x00  // description
+// };
+
+// const uint8_t pwm_presentation_format[] = 
+// {
+//     0x06,       // format = uint16
+//     0xFF,       // exponent = -1 (one decimal place)
+//     0xAD, 0x27, // unit = org.bluetooth.unit.percentage (0x27AF)
+//     0x01,       // namespace = Bluetooth SIG
+//     0x00, 0x00  // description = none
+// };
+
+// const uint8_t bus_presentation_format[] = 
+// {
+//     0x08,       // format = uint32
+//     0x00,       // exponent = 0 (integer)
+//     0x00, 0x27, // unit = org.bluetooth.unit.unitless (0x2700)
+//     0x01,       // namespace = Bluetooth SIG
+//     0x00, 0x00  // description = none
+// };
+
+// const uint8_t led_presentation_format[] = 
+// {
+//     0x08,       // format = uint32
+//     0x00,       // exponent = 0 (integer)
+//     0x00, 0x27, // unit = org.bluetooth.unit.unitless (0x2700)
+//     0x01,       // namespace = Bluetooth SIG
+//     0x00, 0x00  // description = none
+// };
+
+#define READ_ONLY true          // new_characteristic is read only.
+#define CAN_WRITE false         // new_characteristic can write.
+
+PUBLIC handle_t new_characteristic(const uint8_t* description, bool read_only, const uint8_t* presentation, size_t presentation_size)
+{
+    handle_t handle = att_db_util_add_characteristic_uuid128( next_uuid(),
+        ((read_only) ? 0 : (ATT_PROPERTY_WRITE | ATT_PROPERTY_WRITE_WITHOUT_RESPONSE)) | ATT_PROPERTY_READ | ATT_PROPERTY_NOTIFY | ATT_PROPERTY_DYNAMIC,
+        ATT_SECURITY_NONE, ATT_SECURITY_NONE, NULL, 0);
+
+if (description && *description)
+    {
+        att_db_util_add_descriptor_uuid16(
+            ATT_DESC_CHARACTERISTIC_USER_DESCRIPTION,   // UUID 0x2901
+            ATT_PROPERTY_READ,
+            ATT_SECURITY_NONE, ATT_SECURITY_NONE,
+            (uint8_t*)description, strlen(description) );
+    }
+
+    if (presentation)
+    {
+        att_db_util_add_descriptor_uuid16(
+            ATT_DESC_CHARACTERISTIC_PRESENTATION_FORMAT,  // UUID 0x2904
+            ATT_PROPERTY_READ,
+            ATT_SECURITY_NONE, ATT_SECURITY_NONE,
+            (uint8_t*)presentation, presentation_size );
+    }
+    return handle;
+}
+
+
+// PUBLIC bool io_device_init_gpio_input(char*name, uint8_t port_pin, char* user_desc)
+// {
+//     if (!PicoPin_isReserved(port_pin))
+//     {
+//         PicoPin_Reserve(port_pin);
+
+//         gpio_init(port_pin);
+//         gpio_set_dir(port_pin, GPIO_IN);    // input on GPIO PORT_PIN
+
+//         handle_t handle = new_characteristic(user_desc, READ_ONLY, gpio_presentation_format, sizeof(gpio_presentation_format));
+        
+//         ATT_VALUE* val = Att_Values_Add(handle, name, IOTYPE_INPUT, (void*)(uint32_t)port_pin, 0, NULL);
+//         return true;
+//     }
+//     else { POST_ERROR("port pin %d is already reserved!", port_pin); }
+
+//     return false;
+// }
+
+
+// PUBLIC bool io_device_init_gpio_output(char*name, uint8_t port_pin, char* user_desc)
+// {
+//     if (PicoPin_Reserve(port_pin))
+//     {
+//         handle_t handle = new_characteristic(user_desc, CAN_WRITE, gpio_presentation_format, sizeof(gpio_presentation_format));
+
+//         gpio_init(port_pin);
+//         gpio_set_dir(port_pin, GPIO_OUT);    // output on GPIO PORT_PIN
+
+//         ATT_VALUE* val = Att_Values_Add(handle, name, IOTYPE_OUTPUT, (void*)(uint32_t)port_pin, 0, NULL);
+
+//         return true;
+//     }
+//     else { POST_ERROR("Can't reserve port pin %d!", port_pin); }
+
+//     return false;
+// }
+
+
+// PUBLIC bool io_device_init_pwm(char*name, uint8_t port_pin, char* user_desc)
+// {
+//     if (PicoPin_Reserve(port_pin))
+//     {
+//         handle_t handle = new_characteristic(user_desc, CAN_WRITE, pwm_presentation_format, sizeof(pwm_presentation_format));
+
+//         PicoPWM_Initialize(port_pin, USE_LINEAR);
+
+//         /* ATT_VALUE* val = */ Att_Values_Add(handle, name, IOTYPE_PWM, (void*)(uint32_t)port_pin, 0, NULL);
+//         return true;
+//     }
+//     else { POST_ERROR("Can't reserve port pin %d!", port_pin); }
+
+//     return false;
+// }
+
+
+// PUBLIC bool io_device_init_bus(char*name, uint8_t* port_pins, size_t pin_count, char* user_desc)    // port_pin is array of 32.
+// {
+// #define MAX_BUSSES 4
+//     static int next_bus = 0;
+//     static uint8_t bus_pins[MAX_BUSSES][32];
+
+//     bool result = false;
+
+//     if (next_bus < MAX_BUSSES)
+//     {
+//         int reserved = 0;
+
+//         int i;
+//         for (i=0; i < pin_count; ++i)
+//         {
+//             uint8_t port_pin = port_pins[i];
+            
+//             if (PicoPin_isReserved(port_pin))
+//             {
+//                 POST_ERROR("Pin %d is already reserved!", port_pin);
+//                 ++reserved;
+//             }
+//         }
+
+//         if (!reserved)
+//         {
+//             handle_t handle = new_characteristic(user_desc, CAN_WRITE, bus_presentation_format, sizeof(bus_presentation_format));
+
+//             uint8_t* bus = &bus_pins[next_bus++][0];
+//             uint8_t* bptr = bus;
+
+//             for (i=0; i < pin_count; ++i)
+//             {
+//                 uint8_t port_pin = port_pins[i];
+
+//                 *bptr++ = port_pin;
+
+//                 if (PicoPin_Reserve(port_pin))
+//                 {
+//                     gpio_init(port_pin);
+//                     gpio_set_dir(port_pin, GPIO_OUT);    // output on GPIO PORT_PIN
+//                 }
+//                 else { POST_ERROR("Can't reserve pin %d!", port_pin); }
+//             }
+//             *bptr = BAD_PIN;
+
+//             /*ATT_VALUE* val =*/ Att_Values_Add(handle, name, IOTYPE_BUS, bus, 0, NULL);
+
+//             result = true;
+//         }
+//     }
+
+//     return result;
+// }
+
+// #define NUM_LED_PINS 4
+
+// PUBLIC bool io_device_init_led(char*name, uint8_t* port_pins, char* user_desc)   // port_pins is an array of 4.
+// {
+//     bool result = false;
+
+//     int reserved = 0;
+
+//     int i;
+//     for (i=0; i < NUM_LED_PINS; ++i)
+//     {
+//         uint8_t port_pin = port_pins[i];
+        
+//         if (PicoPin_isReserved(port_pin))
+//         {
+//             POST_ERROR("Pin %d is already reserved!", port_pin);
+//             ++reserved;
+//         }
+//     }
+
+//     if (!reserved)
+//     {
+//         handle_t handle = new_characteristic(user_desc, CAN_WRITE, led_presentation_format, sizeof(led_presentation_format));
+
+//         // Encoded as 4 bytes with pin numbers for [red, green, blue, white].
+//         //
+//         uint32_t led_pins = port_pins[0] | (port_pins[1] << 8) | (port_pins[2] << 16) | (port_pins[3] << 24);
+
+//         printf("%s: Pins\n", __func__);
+
+//         for (i=0; i < NUM_LED_PINS; ++i)
+//         {
+//             uint8_t port_pin = port_pins[i];
+
+//             if (port_pin != BAD_PIN)
+//             {
+//                 PicoPWM_Initialize(port_pin, USE_GAMMA);
+//                 printf("Pin %d\n", port_pin);
+//             }
+//         }
+
+//         // uint8_t* bus = &bus_pins[next_bus++][0];
+//         // uint8_t* bptr = bus;
+
+//         //     uint8_t port_pin = port_pins[i];
+
+//         //     *bptr++ = port_pin;
+
+//         //     if (PicoPin_Reserve(port_pin))
+//         //     {
+//         //         gpio_init(port_pin);
+//         //         gpio_set_dir(port_pin, GPIO_OUT);    // output on GPIO PORT_PIN
+//         //     }
+//         //     else { POST_ERROR("Can't reserve pin %d!", port_pin); }
+//         // }
+//         // *bptr = BAD_PIN;
+
+//         /*ATT_VALUE* val =*/ Att_Values_Add(handle, name, IOTYPE_LED, (void*)led_pins, 0, NULL);
+
+//         result = true;
+//     }
+
+//     return result;
+// }
+
+
+PUBLIC bool io_service_handle_match(uint16_t handle)
+{
+    return Att_Values_Find(handle);
+}
+
+
+PUBLIC int io_service_write(handle_t handle, uint16_t transaction_mode, uint16_t offset, uint8_t *buffer, uint16_t buffer_size)
+{
+    return Att_Apply_Write(handle, buffer, buffer_size) ? ATT_ERROR_SUCCESS : ATT_ERROR_ATTRIBUTE_NOT_FOUND;
+}
+
+
+PUBLIC uint16_t io_service_read(handle_t handle, uint16_t offset, uint8_t * buffer, uint16_t buffer_size)
+{
+    return Att_Apply_Read(handle, buffer, buffer_size);
+}
+
+
+PUBLIC void io_service_initialize()
+{
+    att_db_util_add_service_uuid128(next_uuid());    // Add io service
+}
+
+
+// End of file: io_service.c

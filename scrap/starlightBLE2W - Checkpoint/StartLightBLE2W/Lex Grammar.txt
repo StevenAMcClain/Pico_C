@@ -1,0 +1,142 @@
+LEXER ::= { LINE }
+
+LINE ::= { TOKEN } NEWLINE
+       | { TOKEN } EOF
+
+NEWLINE ::= '\n'
+WHITESPACE ::= ' ' | '\t' | '\r'
+
+TOKEN ::= STRING
+        | NUMBER
+        | WORD
+        | OPERATOR
+        | PUNCTUATION
+        | COMMAND
+
+------------------------------------------------------------
+COMMENTS
+------------------------------------------------------------
+
+LINE_COMMENT ::= "//" { any-char-except-NEWLINE }
+
+BLOCK_COMMENT ::= "/*"
+                  { any-char-except '*' or '/' forming "*/" }
+                  "*/"
+
+------------------------------------------------------------
+STRINGS
+------------------------------------------------------------
+
+STRING ::= '"' STRING_CONTENT '"'
+
+STRING_CONTENT ::= { STRING_CHAR | ESCAPE | HEX_ESCAPE }
+
+STRING_CHAR ::= any-char-except '"' '\' NEWLINE
+
+ESCAPE ::= '\' ( 'n' | 'r' | 't' | '\' | '"' | '\'' )
+         | '\' NEWLINE        // line splice, produces nothing
+
+HEX_ESCAPE ::= '\x' HEX_DIGIT [ HEX_DIGIT ]
+
+HEX_DIGIT ::= '0'..'9' | 'a'..'f' | 'A'..'F'
+
+// Restrictions:
+UNESCAPED_NEWLINE_IN_STRING → error
+'\0' or '\x00' → error
+
+------------------------------------------------------------
+WORDS
+------------------------------------------------------------
+
+WORD ::= LETTER { LETTER | DIGIT | '_' }
+
+LETTER ::= 'A'..'Z' | 'a'..'z' | '_'
+DIGIT  ::= '0'..'9'
+
+------------------------------------------------------------
+OPERATORS
+------------------------------------------------------------
+
+OPERATOR ::= 
+      '+' | '-' | '*' | '/' | '%' | '<' | '>' | '=' | '!' |
+      '&' | '|' | '^' | '~' | '?' | ':' |
+      "==" | "!=" | "<=" | ">=" | "&&" | "||" |
+      "<<" | ">>" | "+=" | "-=" | "*=" | "/=" | "%=" |
+      "&=" | "|=" | "^=" | "<<=" | ">>=" |
+      "->" | "++" | "--"
+
+------------------------------------------------------------
+PUNCTUATION
+------------------------------------------------------------
+
+PUNCTUATION ::= '(' | ')' | '{' | '}' |
+                '[' | ']' | ',' | ';' | '#'
+
+------------------------------------------------------------
+NUMBERS
+------------------------------------------------------------
+
+// Decimal integer
+DEC_INT ::= DIGIT { DIGIT }
+
+// Hex integer
+HEX_INT ::= "0x" HEX_DIGIT { HEX_DIGIT }
+
+// Binary integer
+BIN_INT ::= "0b" ( '0' | '1' ) { '0' | '1' }
+
+// Octal integer
+OCT_INT ::= '0' OCT_DIGIT { OCT_DIGIT }
+OCT_DIGIT ::= '0'..'7'
+
+// Float
+FLOAT ::= DIGIT { DIGIT } '.' DIGIT { DIGIT }
+
+// Float with exponent
+FLOAT_EXP ::= FLOAT ( 'e' | 'E' ) [ '+' | '-' ] DIGIT { DIGIT }
+
+// Leading decimal point float
+LEADING_DOT_FLOAT ::= '.' DIGIT { DIGIT }
+
+// Invalid forms (detected by lexer):
+// ".", "0x", "0b", "1e", "1e+", "1ee", "1e-", "08", "09"
+
+NUMBER ::= DEC_INT
+         | HEX_INT
+         | BIN_INT
+         | OCT_INT
+         | FLOAT
+         | FLOAT_EXP
+         | LEADING_DOT_FLOAT
+
+------------------------------------------------------------
+CHARACTER LITERAL
+------------------------------------------------------------
+
+CHAR_LITERAL ::= '\'' any-non-quote '\''
+
+------------------------------------------------------------
+COMMANDS
+------------------------------------------------------------
+
+COMMAND ::= WORD   // matched via Command_Array
+
+------------------------------------------------------------
+LINE STRUCTURE & LIMITS
+------------------------------------------------------------
+
+LINE ::= { TOKEN } NEWLINE
+       | { TOKEN } EOF
+
+MAX_TOKENS_PER_LINE = ATOM_MAX
+
+ERROR_RECOVERY ::= SKIP_LINE   // discard until NEWLINE
+
+------------------------------------------------------------
+END CONDITIONS
+------------------------------------------------------------
+
+UNTERMINATED_STRING → error
+UNTERMINATED_BLOCK_COMMENT → error
+INVALID_EXPONENT → error
+PARTIAL_NUMBER → error

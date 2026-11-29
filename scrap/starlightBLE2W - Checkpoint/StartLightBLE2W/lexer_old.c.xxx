@@ -1,0 +1,927 @@
+// File: lexer.c
+//
+// Fixes vs. previous revision:
+//   * Comment openers ("//", "/*") detected in READ_OPERATOR: no lookahead, buffer-split safe,
+//     and "/*/" no longer closes itself.
+//   * "*/" detected with a BLOCK_COMMENT_STAR state (no lookahead).
+//   * Leading '.' and \xNN escapes are state-driven (no buff[1]/buff[2] lookahead).
+//   * Escape overflow / "Word too long!" / number errors all recover via SKIP_LINE.
+//   * LF and Lexer_End now validate partial tokens ("0x", "1e+", "."), and Lexer_End flushes.
+//   * ATOM_MAX now means real tokens per line (trailing empty atom not counted).
+//   * Failed Lexer_Reset marks lexer dead; Process_Buffer no longer dereferences NULL atom.
+//   * 08/09 rejected like 078; "1ee" now reports INVALID EXPONENT; \x00 rejected like \0;
+//     backslash-LF is a line splice (adds nothing).
+//   * Dead READ_PUNCTUATION / COMMENT_ENDSLASH states removed.
+//   * Per-line dump gated by LEXER_DEBUG_DUMP (default off).
+
+#include "common.h"
+#include "lexer.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <ctype.h>
+
+#include "atom.h"
+#include "balloc.h"
+#include "debug.h"
+#include "error.h"
+#include "evaluator.h"
+#include "parser.h"
+
+
+#ifndef ATOM_MAX
+#define ATOM_MAX 100                 // Max real tokens per line.
+#endif
+#define ATOM_LIMIT (ATOM_MAX + 1)   // +1: trailing empty atom is always present.
+
+
+typedef enum lexer_state
+{
+    LEXSTATE_SKIP_WHITE,
+    LEXSTATE_SKIP_LINE,
+    LEXSTATE_READ_STRING,
+    LEXSTATE_READ_STRING_ESCAPE,
+    LEXSTATE_READ_STRING_HEX,
+    LEXSTATE_READ_WORD,
+    LEXSTATE_READ_OPERATOR,
+    LEXSTATE_READ_NUMBER,
+    LEXSTATE_COMMENT_LINE,
+    LEXSTATE_BLOCK_COMMENT,
+    LEXSTATE_BLOCK_COMMENT_STAR,
+
+} lexer_state_t;
+
+
+typedef struct lexer
+{
+    lexer_state_t state;         // State for lexing.
+
+    balloc_h heap;               // Heap for atoms and expressions.
+
+    atom_t* first;               // Pointer to first atom.
+    size_t  atom_count;          // Number of atoms in list.
+    atom_t* atom;                // Points to current atom.
+    
+    char*   atom_wordp;          // Pointer to next place in word buffer.
+    size_t  atom_word_left;      // Number of character left in word buffer.
+
+    bool    number_has_dot;
+    bool    number_has_exponent;
+    bool    number_exponent_digit;
+    bool    number_exponent_sign;
+
+    int     hex_count;           // Digits seen in current \xNN escape.
+    int     hex_val;             // Value of current \xNN escape.
+
+    bool    dead;                // Set when Lexer_Reset failed; cleared by a good reset.
+
+    bool    string_open;         // True when string is read.
+
+    char*   buff;                // Pointer to next byte to process.
+    size_t  buff_left;           // Bytes left to process.
+
+    process_f process;
+//    void (*process)(balloc_h* heap);    // Called to process lexed atoms.
+
+} lexer_t;
+
+// ---
+
+#define LEX_ERROR_SKIP(msg)   do { POST_ERROR(msg); lp->state = LEXSTATE_SKIP_LINE; } while (0)
+
+
+PRIVATE void lexer_clear_atom(lexer_t* lp)
+//
+// Make the current (WORD) atom empty and clear number-scan flags.
+{
+    atom_t* atom = lp->atom;
+
+    if (atom)
+    {
+        atom->type = ATOM_TYPE_WORD;
+        atom->flag = ATOM_FLAG_NONE;
+        atom->link = 0;
+
+        lp->atom_word_left = sizeof(atom->data.word);
+        lp->atom_wordp = atom->data.word;
+       *lp->atom_wordp = 0;
+
+        lp->number_has_dot = false;
+        lp->number_has_exponent = false;
+        lp->number_exponent_digit = false;
+        lp->number_exponent_sign = false;
+    }
+}
+
+
+PRIVATE bool lexer_commit_string(lexer_t* lp)
+{
+    if (!lp->string_open) { return true; }
+    lp->string_open = false;
+    const char* s = RLINK_PTR(lp->atom, lp->atom->data.rptr);
+    size_t len = (strlen(s) + 1 + 7) & ~(size_t)7;     // keep 8-byte alignment
+    Balloc_Release(lp->heap);
+    return Balloc(lp->heap, len) != NULL;               // returns s: claims the bytes
+}
+
+
+PRIVATE bool lexer_next_atom(lexer_t* lp)
+//
+// Allocate the next atom.
+{
+    bool result = false;
+    atom_t* last_atom = lp->atom;
+
+    if (!lp->atom || lp->atom->type != ATOM_TYPE_WORD || lp->atom->data.word[0])
+    {
+        /*bool*/ lexer_commit_string(lp);
+
+        if (lp->atom_count < ATOM_LIMIT)
+        {
+            atom_t* atom = Ballocz(lp->heap, sizeof(atom_t));
+
+            if (atom)
+            {
+                atom->magic = ATOM_MAGIC;
+
+                if (!lp->first)
+                {
+                    lp->first = atom;
+                }
+
+                lp->atom = atom;
+
+                if (last_atom) 
+                {
+                    last_atom->link = PTR_RLINK(last_atom, atom);         // Save relative link.
+                }
+                lexer_clear_atom(lp);
+                ++lp->atom_count;
+                result = true;
+            }
+        }
+        else { POST_ERROR("TOO MANY ATOMS!"); }
+    }
+    else  // current atom already empty, reuse silently.
+    {
+        lexer_clear_atom(lp);
+        result = true; 
+    }
+
+    return result;
+}
+
+
+PRIVATE bool is_end_atom(const atom_t* a)
+{
+    return a->type == ATOM_TYPE_WORD && a->data.word[0] == '\0';
+}
+
+
+PUBLIC atom_t* Lexer_Trim_End(atom_t* first)
+//
+// Unlink the trailing empty atom.  Returns NULL if the line has no real atoms.
+{
+    if (!first || is_end_atom(first)) { return NULL; }      // Blank line.
+
+    atom_t* a = first;
+
+    while (a->link)
+    {
+        atom_t* next = RLINK_PTR(a, a->link);
+
+        if (is_end_atom(next)) { a->link = 0; break; }      // Cut the sentinel off.
+
+        a = next;
+    }
+    return first;
+}
+
+
+PUBLIC bool Lexer_Reset(lexer_h lh)
+//
+// Reset lexer state.
+{
+    bool result = false;
+
+    if (lh)
+    {
+        lexer_t* lp = lh;
+
+        lp->dead = true;                        // Until proven otherwise.
+        lp->string_open = false;
+
+        Balloc_Clear(lp->heap);                 // Start with empty heap.
+        lp->atom_count = 0;                     // No atoms in list.
+        lp->atom = NULL;
+
+        result = lexer_next_atom(lh);           // Allocate the first atom. 
+
+        if (result)
+        {
+            lp->state = LEXSTATE_SKIP_WHITE;    // Reset lex state.
+            lp->dead = false;
+        }
+        else  
+        { 
+            POST_ERROR("can't get next atom!"); 
+        }
+    }
+
+    if (!result) { POST_ERROR("Can't reset lexer!"); }
+
+    return result;
+}
+
+
+PUBLIC lexer_h Lexer_Initialize(size_t heap_size, process_f process)
+{
+    if (heap_size)
+    {
+        lexer_t* lp = Ballocz(PSRAM_Balloc, sizeof(lexer_t));
+
+        if (lp)
+        {
+            lp->process = process;
+            lp->heap = Ballocz(PSRAM_Balloc, heap_size);
+
+            if (lp->heap) 
+            {
+                Balloc_Init(lp->heap, heap_size);
+
+                if (!Lexer_Reset(lp)) { lp = NULL; }       // TODO: leaks lp and lp->heap (needs a free API).
+            }
+            else { lp = NULL; }                            // TODO: leaks lp.
+        }
+        return lp;
+    }
+    return NULL;
+}
+
+
+PUBLIC balloc_h Lexer_Heap(lexer_h lh)
+{
+    return (lh) ? ((lexer_t*)lh)->heap : NIL;
+}
+
+
+PRIVATE bool is_operator_char(char c)
+{
+    switch (c)
+    {
+        case '+': case '-': case '*': case '/': case '%':
+        case '<': case '>': case '=': case '!':
+        case '&': case '|': case '^': case '~':
+        case '?': case ':':
+        { return true; }
+    }
+    return false;
+}
+
+
+PUBLIC bool Is_Punctuation_Char(char c)
+{
+    switch (c)
+    {
+        case '(': case ')': case '{': case '}': 
+        case '[': case ']': case ',': case ';': case '#':
+        { return true; }
+    }
+    return false;
+}
+
+
+PRIVATE bool is_valid_operator(const char* s)
+{
+    // Multi-character operators
+    static const char* const otab[] = { "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+=", "-=",
+                                        "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "->", "++", "--" };
+
+    // Single-char operators
+    if (strlen(s) == 1) { return is_operator_char(s[0]); }
+
+    for (size_t i= 0; i < ARRAY_SIZE(otab); ++i)
+    {
+        if (!strcmp(s, otab[i])) { return true; }
+    }
+    return false;
+}
+
+
+PRIVATE bool is_hex_prefix(const char *s)
+{
+    return s[0] == '0' 
+       && (s[1] == 'x' || s[1] == 'X');
+}
+
+
+PRIVATE bool is_binary_prefix(const char *s)
+{
+    return s[0] == '0' 
+       && (s[1] == 'b' || s[1] == 'B');
+}
+
+
+PRIVATE int hex_digit_value(char c)
+{
+    if (isdigit((unsigned char)c)) { return c - '0'; }
+    return (tolower((unsigned char)c) - 'a') + 10;
+}
+
+
+PRIVATE bool string_add_char(lexer_t* lp, char c)
+{
+    if (lp->atom_word_left > 1)
+    {
+        *lp->atom_wordp++ = c;
+        *lp->atom_wordp   = 0;
+        lp->atom_word_left--;
+        return true;
+    }
+    POST_ERROR("String too long!");
+    return false;
+}
+
+
+PRIVATE bool string_add_escaped(lexer_t* lp, int val)
+//
+// Add the result of a numeric escape.  NUL can't be stored in a C string.
+{
+    if (val == 0)
+    {
+        POST_ERROR("NUL ESCAPE NOT SUPPORTED IN STRING!");
+        return true;                // Reported, but not fatal to the string.
+    }
+    return string_add_char(lp, (char)val);
+}
+
+
+PRIVATE bool lexer_token_complete(lexer_t* lp)
+//
+// Called when input ends (LF or end of data) to validate whatever is half-scanned.
+// Returns false (after posting an error) if the partial token is invalid.
+{
+    switch (lp->state)
+    {
+        case LEXSTATE_BLOCK_COMMENT:
+        case LEXSTATE_BLOCK_COMMENT_STAR:
+        {
+            POST_ERROR("UNTERMINATED BLOCK COMMENT!");
+            return false;
+        }
+
+        case LEXSTATE_READ_STRING:
+        case LEXSTATE_READ_STRING_ESCAPE:
+        case LEXSTATE_READ_STRING_HEX:
+        {
+            POST_ERROR("UNTERMINATED STRING LITERAL!");
+            return false;
+        }
+
+        case LEXSTATE_READ_NUMBER:
+        {
+            const char* w = lp->atom->data.word;
+            size_t len = (size_t)(lp->atom_wordp - w);
+
+            if (len == 1 && w[0] == '.')
+            {
+                POST_ERROR("INVALID CHARACTER!");
+                lexer_clear_atom(lp);
+                return false;
+            }
+            if (len == 2 && is_hex_prefix(w))    { POST_ERROR("INVALID HEXADECIMAL NUMBER!"); return false; }
+            if (len == 2 && is_binary_prefix(w)) { POST_ERROR("INVALID BINARY NUMBER!");      return false; }
+            if (lp->number_has_exponent && !lp->number_exponent_digit)
+            {
+                POST_ERROR("INVALID EXPONENT!");
+                return false;
+            }
+            break;
+        }
+
+        default: break;
+    }
+    return true;
+}
+
+
+PRIVATE bool lexer_process_character(lexer_t* lp)
+{
+    char ch = *lp->buff;
+    char* bptr = lp->atom_wordp;
+    size_t left = lp->atom_word_left;
+
+    bool addchar = false;
+    bool end_atom = false;
+    bool advance = true;   // whether caller should advance buffer
+
+    if ( ch == ASCII_LF
+      && lp->state != LEXSTATE_BLOCK_COMMENT
+      && lp->state != LEXSTATE_BLOCK_COMMENT_STAR
+      && lp->state != LEXSTATE_READ_STRING
+      && lp->state != LEXSTATE_READ_STRING_ESCAPE
+      && lp->state != LEXSTATE_READ_STRING_HEX)     // Handle LF as line terminator
+    {
+        if (lp->state != LEXSTATE_COMMENT_LINE)
+        {
+            (void)lexer_token_complete(lp);         // Report half-finished numbers.
+
+            if (!lexer_next_atom(lp))  { POST_ERROR("Can't get next atom!"); }
+        }
+        lp->state = LEXSTATE_SKIP_WHITE;
+        ++lp->buff;         // consume LF
+        --lp->buff_left;
+        return true;        // Process atom list.
+    }
+
+    switch (lp->state)
+    {
+        // ------------------------------------------------------------
+        // SKIP WHITE
+        // 
+        case LEXSTATE_SKIP_WHITE:
+        {
+            if (ch == '"')
+            {
+                if (Balloc_Reserve(lp->heap))      // Reserve the rest of the heap.
+                {
+                    size_t room = Balloc_Left(lp->heap);
+
+                    if (room > 1)                  // Need room for at least the null.
+                    {
+                        void* top = Balloc_Top(lp->heap);
+                        lp->atom_wordp = top;
+                       *lp->atom_wordp = 0;
+                        lp->atom_word_left = room - 1;   // With room for null.
+
+                        lp->atom->type = ATOM_TYPE_RSTRING;
+                        lp->atom->flag = ATOM_FLAG_NONE;
+                        lp->atom->data.rptr = PTR_RLINK(lp->atom, top);
+
+                        lp->string_open = true;
+                        lp->state = LEXSTATE_READ_STRING;
+                    }
+                    else 
+                    { 
+                        POST_ERROR("No room for string");
+                        lp->state = LEXSTATE_SKIP_LINE;
+                        Balloc_Release(lp->heap);
+                    }
+                }
+                else 
+                { 
+                    POST_ERROR("Can't reserve");
+                    lp->state = LEXSTATE_SKIP_LINE;
+                }
+                break;                              // advance is true: consume the opening quote.
+            }
+
+            // Note: '/' starts an operator; "//" and "/*" are recognised in READ_OPERATOR.
+            if (isalpha((unsigned char)ch) || ch == '_') 
+            {
+                lp->state = LEXSTATE_READ_WORD;
+                addchar = true;
+            }
+            else if (isdigit((unsigned char)ch)) 
+            {
+                lp->state = LEXSTATE_READ_NUMBER;
+                addchar = true;
+            }
+            else if (ch == '.')                     // Must be followed by a digit (checked in READ_NUMBER).
+            {
+                lp->state = LEXSTATE_READ_NUMBER;
+                lp->number_has_dot = true;
+                addchar = true;
+            }
+            else if (is_operator_char(ch)) 
+            {
+                lp->state = LEXSTATE_READ_OPERATOR;
+                addchar = true;
+            }
+            else if (Is_Punctuation_Char(ch)) 
+            {
+                addchar = true;
+                end_atom = true;                    // Punctuation is always a single-char atom.
+            }
+            else if (!isspace((unsigned char)ch))       // Whitespace (incl. CR) is skipped silently.
+            {
+                POST_ERROR("INVALID CHARACTER!");
+                lp->state = LEXSTATE_SKIP_LINE;
+            }
+            break;
+        }
+
+        // ------------------------------------------------------------
+        // STRING
+        // 
+        case LEXSTATE_READ_STRING:
+        {
+            if (ch == '\\')
+            {
+                lp->state = LEXSTATE_READ_STRING_ESCAPE;
+            }
+            else if (ch == '"')
+            {
+                lp->state = LEXSTATE_SKIP_WHITE;
+                end_atom  = true;
+            }
+            else if (ch == ASCII_LF)
+            {
+                // LF is illegal unless escaped
+                POST_ERROR("LF is illegal unless escaped");
+                lp->state = LEXSTATE_SKIP_WHITE;
+                end_atom  = true;
+                advance   = false;      // Leave LF for the line-terminator handler.
+            }
+            else { addchar = true; }
+            break;
+        }
+
+        case LEXSTATE_READ_STRING_ESCAPE:
+        {
+            char esc = 0;
+
+            lp->state = LEXSTATE_READ_STRING;
+
+            switch (ch)
+            {
+                case 'n':      esc = '\n'; break;
+                case 'r':      esc = '\r'; break;
+                case 't':      esc = '\t'; break;
+                case '\\':     esc = '\\'; break;
+                case '"':      esc = '"';  break;
+                case '\'':     esc = '\''; break;
+                case '0':      POST_ERROR("NUL ESCAPE NOT SUPPORTED IN STRING!"); break;
+                case ASCII_LF: break;       // Backslash-LF: line splice, adds nothing.
+
+                case 'x':                   // \xNN hex escape (1 or 2 digits)
+                {
+                    lp->hex_count = 0;
+                    lp->hex_val   = 0;
+                    lp->state = LEXSTATE_READ_STRING_HEX;
+                    break;
+                }
+
+                default:
+                    POST_ERROR("Unknown escape sequence");
+                    esc = ch;   // fallback: literal
+                    break;
+            }
+
+            if (esc && !string_add_char(lp, esc))
+            {
+                lp->state = LEXSTATE_SKIP_LINE;     // Don't re-lex the rest of the string as code.
+            }
+            break;
+        }
+
+        case LEXSTATE_READ_STRING_HEX:
+        {
+            if (isxdigit((unsigned char)ch))
+            {
+                lp->hex_val = (lp->hex_val * 16) + hex_digit_value(ch);
+
+                if (++lp->hex_count == 2)
+                {
+                    lp->state = string_add_escaped(lp, lp->hex_val) ? LEXSTATE_READ_STRING
+                                                                    : LEXSTATE_SKIP_LINE;
+                }
+            }
+            else
+            {
+                lp->state = LEXSTATE_READ_STRING;
+                advance   = false;                  // Reprocess as ordinary string char.
+
+                if (lp->hex_count == 0)
+                {
+                    POST_ERROR("Invalid \\x escape");
+                }
+                else if (!string_add_escaped(lp, lp->hex_val))
+                {
+                    lp->state = LEXSTATE_SKIP_LINE;
+                }
+            }
+            break;
+        }
+
+        // ------------------------------------------------------------
+        // WORD
+        // 
+        case LEXSTATE_READ_WORD:
+        {
+            if (isalnum((unsigned char)ch) || ch == '_') 
+            {
+                addchar = true;
+            }
+            else 
+            {
+                end_atom = true;
+                advance = false;   // reprocess this char
+            }
+            break;
+        }
+
+        // ------------------------------------------------------------
+        // NUMBER (float, hex, octal, binary)
+        // 
+        case LEXSTATE_READ_NUMBER:
+        {
+            const char* w = lp->atom->data.word;
+            char first = w[0];
+            size_t len = (size_t)(lp->atom_wordp - w);
+            bool alnum_tail = isalnum((unsigned char)ch) || ch == '_';
+
+            // Leading '.' must be followed by a digit.
+            if (first == '.' && len == 1 && !isdigit((unsigned char)ch))
+            {
+                lexer_clear_atom(lp);
+                LEX_ERROR_SKIP("INVALID CHARACTER!");
+                break;
+            }
+
+            if (len == 1 && first == '0' && (ch == 'x' || ch == 'X'))
+            { addchar = true; break; }
+
+            // Once a hexadecimal prefix is present, accept only hex digits.
+            if (is_hex_prefix(w)) 
+            {
+                if (isxdigit((unsigned char)ch))   { addchar = true; }
+                else if (len == 2)                 { LEX_ERROR_SKIP("INVALID HEXADECIMAL NUMBER!"); }
+                else if (alnum_tail)               { LEX_ERROR_SKIP("INVALID HEXADECIMAL DIGIT!"); }
+                else                               { end_atom = true; advance = false; }
+                break;
+            }
+
+            if (len == 1 && first == '0' && (ch == 'b' || ch == 'B'))
+            { addchar = true; break; }
+
+            // Once a binary prefix is present, reject digits other than 0/1.
+            if (is_binary_prefix(w)) 
+            {
+                if (ch == '0' || ch == '1')        { addchar = true; }
+                else if (len == 2)                 { LEX_ERROR_SKIP("INVALID BINARY NUMBER!"); }
+                else if (alnum_tail)               { LEX_ERROR_SKIP("INVALID BINARY DIGIT!"); }
+                else                               { end_atom = true; advance = false; }
+                break;
+            }
+
+            // Octal: 0NNN -- first digit after the leading 0.
+            if (first == '0' && len == 1 && isdigit((unsigned char)ch))
+            {
+                if (ch <= '7') { addchar = true; }
+                else           { LEX_ERROR_SKIP("INVALID OCTAL DIGIT!"); }
+                break;
+            }
+
+            if (first == '0' && len > 1 && w[1] >= '0' && w[1] <= '7'
+                && !lp->number_has_dot && !lp->number_has_exponent)
+            {
+                if (ch >= '0' && ch <= '7')          { addchar = true; }
+                else if (ch == '.')                  { lp->number_has_dot = true; addchar = true; }
+                else if (ch == 'e' || ch == 'E')     { lp->number_has_exponent = true; addchar = true; }
+                else if (isdigit((unsigned char)ch)) { LEX_ERROR_SKIP("INVALID OCTAL DIGIT!"); }
+                else if (alnum_tail)                 { LEX_ERROR_SKIP("INVALID OCTAL NUMBER!"); }
+                else                                 { end_atom = true; advance = false; }
+                break;
+            }
+
+            // Decimal / float.
+            if (isdigit((unsigned char)ch))
+            {
+                if (lp->number_has_exponent) { lp->number_exponent_digit = true; }
+                addchar = true;
+            }
+            else if (ch == '.')
+            {
+                if (!lp->number_has_dot && !lp->number_has_exponent) { lp->number_has_dot = true; addchar = true; }
+                else { end_atom = true; advance = false; }
+            }
+            else if ((ch == 'e' || ch == 'E') && !lp->number_has_exponent)
+            {
+                lp->number_has_exponent = true;
+                lp->number_exponent_digit = false;
+                lp->number_exponent_sign = false;
+                addchar = true;
+            }
+            else if ((ch == '+' || ch == '-') && lp->number_has_exponent
+                     && !lp->number_exponent_digit && !lp->number_exponent_sign
+                     && len && (w[len-1] == 'e' || w[len-1] == 'E'))
+            {
+                lp->number_exponent_sign = true;
+                addchar = true;
+            }
+            else if (lp->number_has_exponent && !lp->number_exponent_digit)
+            { LEX_ERROR_SKIP("INVALID EXPONENT!"); }
+            else if (alnum_tail)
+            { LEX_ERROR_SKIP("INVALID NUMBER!"); }
+            else { end_atom = true; advance = false; }
+            break;
+        }
+
+        // ------------------------------------------------------------
+        // OPERATOR
+        // 
+        case LEXSTATE_READ_OPERATOR:
+        {
+            if (is_operator_char(ch)) 
+            {
+                char temp[8];
+                size_t len = (size_t)(lp->atom_wordp - lp->atom->data.word);
+
+                if (len == 1 && lp->atom->data.word[0] == '/' && (ch == '/' || ch == '*'))
+                {
+                    // Comment opener: drop the '/' we already took and consume this char.
+                    lexer_clear_atom(lp);
+                    lp->state = (ch == '/') ? LEXSTATE_COMMENT_LINE : LEXSTATE_BLOCK_COMMENT;
+                }
+                else if (len < sizeof(temp) - 1) 
+                {
+                    memcpy(temp, lp->atom->data.word, len);
+                    temp[len] = ch;
+                    temp[len+1] = 0;
+
+                    if (is_valid_operator(temp)) 
+                    {
+                        addchar = true;
+                    } 
+                    else 
+                    {
+                        end_atom = true;
+                        advance = false;   // reprocess this char
+                    }
+                }
+                else
+                {
+                    end_atom = true;
+                    advance = false;
+                }
+            }
+            else 
+            {
+                end_atom = true;
+                advance = false;
+            }
+            break;
+        }
+
+        // ------------------------------------------------------------
+        // LINE COMMENTS    (starts with '//', ends with LF)
+        // 
+        case LEXSTATE_COMMENT_LINE:
+        {
+            break;                      // consume character.
+        }
+
+        // ------------------------------------------------------------
+        // SKIP LINE (error recovery: discard until LF)
+        // 
+        case LEXSTATE_SKIP_LINE:
+        {
+            break;                      // consume character.
+        }
+
+        // ------------------------------------------------------------
+        // BLOCK COMMENTS    (starts with '/*', ends with '*/' )
+        // 
+        case LEXSTATE_BLOCK_COMMENT:
+        {
+            if (ch == '*') { lp->state = LEXSTATE_BLOCK_COMMENT_STAR; }
+            break;
+        }
+
+        case LEXSTATE_BLOCK_COMMENT_STAR:
+        {
+            if (ch == '/')       { lp->state = LEXSTATE_SKIP_WHITE; }
+            else if (ch != '*')  { lp->state = LEXSTATE_BLOCK_COMMENT; }
+            break;
+        }
+
+        default: { POST_ERROR("BAD STATE!");  break; }
+    }
+
+    if (addchar)
+    {
+        if (left > 1) 
+        {
+            *bptr++ = ch;
+            *bptr = 0;
+            lp->atom_wordp = bptr;
+            lp->atom_word_left = --left;
+        }
+        else 
+        { 
+            // Discard the rest of the line rather than splitting one token into two.
+            POST_ERROR("Word too long!");
+            lp->state = LEXSTATE_SKIP_LINE;
+            end_atom = false;
+            advance = true;
+        }
+    }
+
+    if (end_atom) 
+    {
+        if (lexer_next_atom(lp))
+        {
+            lp->state = LEXSTATE_SKIP_WHITE;
+        }
+        else 
+        {
+            POST_ERROR("Can't get next atom!");
+            lp->state = LEXSTATE_SKIP_LINE;
+            advance = (ch != ASCII_LF);     // Don't swallow an LF: the terminator handler needs it.
+        }
+    }
+
+    if (advance) 
+    {
+        ++lp->buff;
+        --lp->buff_left;
+    }
+
+    return false;   // Don't process atom list.
+}
+
+
+#define DUMP_BUFF_SIZE 300
+
+PRIVATE char dump_buff[DUMP_BUFF_SIZE];
+
+PUBLIC void Lexer_Dump(lexer_h lh)
+{
+    if (lh)
+    {
+        lexer_t* lp = lh;
+
+        size_t size = sizeof(dump_buff);
+        char* buffp = dump_buff;
+
+        dump_buff[0] = 0;
+
+        Atom_Dump_List(lp->first, &buffp, &size);       // First atom is at base of heap.
+
+        printf("%s:\n%s\n---\n", __func__, dump_buff);
+    }
+}
+
+
+PRIVATE bool lexer_line_pending(const lexer_t* lp)
+//
+// True if the current line has any atoms not yet handed on.
+{
+    return lp->atom
+        && ( lp->atom_count > 1
+          || lp->atom->type != ATOM_TYPE_WORD
+          || lp->atom->data.word[0] );
+}
+
+
+PUBLIC bool Lexer_End(lexer_h lh)
+//
+// Call after the last buffer.  Validates partial tokens and flushes a final
+// line that had no trailing LF.  Leaves the lexer reset and ready for reuse.
+{
+    if (!lh) { return false; }
+
+    lexer_t* lp = lh;
+
+    if (lp->dead) { return false; }
+
+    bool ok = lexer_token_complete(lp);
+
+    if (ok && lexer_line_pending(lp) && lexer_next_atom(lp))
+    {
+        if (lp->process) { lp->process(lp->heap, lp->first); }
+    }
+
+    return Lexer_Reset(lp);
+}
+
+
+PUBLIC void Lexer_Process_Buffer(lexer_h lh, char* buff, size_t buff_size)
+{
+    if (!lh || !buff || !buff_size) { return; }
+
+    lexer_t* lp = lh;
+
+    if (lp->dead) { POST_ERROR("Lexer not ready!"); return; }
+
+    lp->buff = buff;
+    lp->buff_left = buff_size;
+
+    while (lp->buff_left)
+    {
+        if (lexer_process_character(lp))
+        {
+            if (lp->process) { lp->process(lp->heap, lp->first); }
+
+            if (!Lexer_Reset(lp))
+            {
+                lp->buff_left = 0;          // lp->atom may be NULL: stop now.
+                break;
+            }
+        }
+    }
+}
+
+
+// End of file: lexer.c

@@ -1,0 +1,359 @@
+red start 123, step -12, dest 0
+green start 132, step 12, dest 255
+blue start 132, step 12, dest 255
+green start 123, step -12, dest 0
+red start 132, step 12, dest 255
+blue start 123, step -12, dest 0
+
+red start 111, step -12, dest 0
+green start 144, step 12, dest 255
+blue start 144, step 12, dest 255
+green start 111, step -12, dest 0
+red start 144, step 12, dest 255
+blue start 111, step -12, dest 0
+
+red start 99, step -12, dest 0
+green start 156, step 12, dest 255
+blue start 156, step 12, dest 255
+green start 99, step -12, dest 0
+red start 156, step 12, dest 255
+blue start 99, step -12, dest 0
+
+red start 87, step -12, dest 0
+green start 168, step 12, dest 255
+blue start 168, step 12, dest 255
+green start 87, step -12, dest 0
+red start 168, step 12, dest 255
+blue start 87, step -12, dest 0
+
+red start 75, step -12, dest 0
+green start 180, step 12, dest 255
+blue start 180, step 12, dest 255
+green start 75, step -12, dest 0
+red start 180, step 12, dest 255
+blue start 75, step -12, dest 0
+
+red start 63, step -12, dest 0
+green start 192, step 12, dest 255
+blue start 192, step 12, dest 255
+green start 63, step -12, dest 0
+red start 192, step 12, dest 255
+blue start 63, step -12, dest 0
+
+red start 51, step -12, dest 0
+green start 204, step 12, dest 255
+blue start 204, step 12, dest 255
+green start 51, step -12, dest 0
+red start 204, step 12, dest 255
+blue start 51, step -12, dest 0
+
+red start 39, step -12, dest 0
+green start 216, step 12, dest 255
+blue start 216, step 12, dest 255
+green start 39, step -12, dest 0
+red start 216, step 12, dest 255
+blue start 39, step -12, dest 0
+
+red start 27, step -12, dest 0
+green start 228, step 12, dest 255
+blue start 228, step 12, dest 255
+green start 27, step -12, dest 0
+red start 228, step 12, dest 255
+blue start 27, step -12, dest 0
+
+red start 15, step -12, dest 0
+green start 240, step 12, dest 255
+blue start 240, step 12, dest 255
+green start 15, step -12, dest 0
+red start 240, step 12, dest 255
+blue start 15, step -12, dest 0
+
+red start 3, step -12, dest 0
+green start 252, step 12, dest 255
+blue start 252, step 12, dest 255
+green start 3, step -12, dest 0
+red start 252, step 12, dest 255
+blue start 3, step -12, dest 0
+
+red start 0, step -12, dest 0
+green start 255, step 12, dest 255
+blue start 255, step 12, dest 255
+green start 0, step -12, dest 0
+red start 255, step 12, dest 255
+blue start 0, step -12, dest 0
+
+i 0, mtime 1.0, start 0, end 0, step: period 0, step 0
+	Steps per tick 12.7
+i 0, mtime 1.0, start 0, end 255, step: period 1, step 12
+	Steps per tick 12.7
+i 0, mtime 1.0, start 255, end 0, step: period 1, step -12
+	Steps per tick 12.7
+i 1, mtime 1.0, start 0, end 255, step: period 1, step 12
+	Steps per tick 12.7
+i 1, mtime 1.0, start 255, end 0, step: period 1, step -12
+i 1, mtime 1.0, start 0, end 0, step: period 0, step 0
+	Steps per tick 12.7
+i 2, mtime 1.0, start 255, end 0, step: period 1, step -12
+i 2, mtime 1.0, start 0, end 0, step: period 0, step 0
+	Steps per tick 12.7
+i 2, mtime 1.0, start 0, end 255, step: period 1, step 12
+blue start 12, step 12, dest 255
+green start 243, step -12, dest 0
+red start 12, step 12, dest 255
+blue start 243, step -12, dest 0
+red start 243, step -12, dest 0
+green start 12, step 12, dest 255
+
+blue start 24, step 12, dest 255
+green start 231, step -12, dest 0
+red start 24, step 12, dest 255
+blue start 231, step -12, dest 0
+red start 231, step -12, dest 0
+green start 24, step 12, dest 255
+
+blue start 36, step 12, dest 255
+green start 219, step -12, dest 0
+red start 36, step 12, dest 255
+blue start 219, step -12, dest 0
+red start 219, step -12, dest 0
+green start 36, step 12, dest 255
+
+blue start 48, step 12, dest 255
+green start 207, step -12, dest 0
+red start 48, step 12, dest 255
+blue start 207, step -12, dest 0
+red start 207, step -12, dest 0
+green start 48, step 12, dest 255
+
+blue start 60, step 12, dest 255
+green start 195, step -12, dest 0
+red start 60, step 12, dest 255
+blue start 195, step -12, dest 0
+red start 195, step -12, dest 0
+green start 60, step 12, dest 255
+
+blue start 72, step 12, dest 255
+green start 183, step -12, dest 0
+red start 72, step 12, dest 255
+blue start 183, step -12, dest 0
+red start 183, step -12, dest 0
+green start 72, step 12, dest 255
+
+blue start 84, step 12, dest 255
+green start 171, step -12, dest 0
+red start 84, step 12, dest 255
+blue start 171, step -12, dest 0
+red start 171, step -12, dest 0
+green start 84, step 12, dest 255
+
+blue start 96, step 12, dest 255
+green start 159, step -12, dest 0
+red start 96, step 12, dest 255
+blue start 159, step -12, dest 0
+red start 159, step -12, dest 0
+green start 96, step 12, dest 255
+
+blue start 108, step 12, dest 255
+green start 147, step -12, dest 0
+red start 108, step 12, dest 255
+blue start 147, step -12, dest 0
+red start 147, step -12, dest 0
+green start 108, step 12, dest 255
+
+blue start 120, step 12, dest 255
+green start 135, step -12, dest 0
+red start 120, step 12, dest 255
+blue start 135, step -12, dest 0
+red start 135, step -12, dest 0
+green start 120, step 12, dest 255
+
+blue start 132, step 12, dest 255
+green start 123, step -12, dest 0
+red start 132, step 12, dest 255
+blue start 123, step -12, dest 0
+red start 123, step -12, dest 0
+green start 132, step 12, dest 255
+
+blue start 144, step 12, dest 255
+green start 111, step -12, dest 0
+red start 144, step 12, dest 255
+blue start 111, step -12, dest 0
+red start 111, step -12, dest 0
+green start 144, step 12, dest 255
+
+blue start 156, step 12, dest 255
+green start 99, step -12, dest 0
+red start 156, step 12, dest 255
+blue start 99, step -12, dest 0
+red start 99, step -12, dest 0
+green start 156, step 12, dest 255
+
+blue start 168, step 12, dest 255
+green start 87, step -12, dest 0
+red start 168, step 12, dest 255
+blue start 87, step -12, dest 0
+red start 87, step -12, dest 0
+green start 168, step 12, dest 255
+
+blue start 180, step 12, dest 255
+green start 75, step -12, dest 0
+red start 180, step 12, dest 255
+blue start 75, step -12, dest 0
+red start 75, step -12, dest 0
+green start 180, step 12, dest 255
+
+blue start 192, step 12, dest 255
+green start 63, step -12, dest 0
+red start 192, step 12, dest 255
+blue start 63, step -12, dest 0
+red start 63, step -12, dest 0
+green start 192, step 12, dest 255
+
+blue start 204, step 12, dest 255
+green start 51, step -12, dest 0
+red start 204, step 12, dest 255
+blue start 51, step -12, dest 0
+red start 51, step -12, dest 0
+green start 204, step 12, dest 255
+
+blue start 216, step 12, dest 255
+green start 39, step -12, dest 0
+red start 216, step 12, dest 255
+blue start 39, step -12, dest 0
+red start 39, step -12, dest 0
+green start 216, step 12, dest 255
+
+blue start 228, step 12, dest 255
+green start 27, step -12, dest 0
+red start 228, step 12, dest 255
+blue start 27, step -12, dest 0
+red start 27, step -12, dest 0
+green start 228, step 12, dest 255
+
+blue start 240, step 12, dest 255
+green start 15, step -12, dest 0
+red start 240, step 12, dest 255
+blue start 15, step -12, dest 0
+red start 15, step -12, dest 0
+green start 240, step 12, dest 255
+
+blue start 252, step 12, dest 255
+green start 3, step -12, dest 0
+red start 252, step 12, dest 255
+blue start 3, step -12, dest 0
+red start 3, step -12, dest 0
+green start 252, step 12, dest 255
+
+blue start 255, step 12, dest 255
+green start 0, step -12, dest 0
+red start 255, step 12, dest 255
+blue start 0, step -12, dest 0
+red start 0, step -12, dest 0
+green start 255, step 12, dest 255
+
+	Steps per tick 12.7
+i 0, mtime 1.0, start 0, end 255, step: period 1, step 12
+	Steps per tick 12.7
+i 0, mtime 1.0, start 255, end 0, step: period 1, step -12
+i 0, mtime 1.0, start 0, end 0, step: period 0, step 0
+	Steps per tick 12.7
+i 1, mtime 1.0, start 255, end 0, step: period 1, step -12
+i 1, mtime 1.0, start 0, end 0, step: period 0, step 0
+	Steps per tick 12.7
+i 1, mtime 1.0, start 0, end 255, step: period 1, step 12
+i 2, mtime 1.0, start 0, end 0, step: period 0, step 0
+	Steps per tick 12.7
+i 2, mtime 1.0, start 0, end 255, step: period 1, step 12
+	Steps per tick 12.7
+i 2, mtime 1.0, start 255, end 0, step: period 1, step -12
+red start 12, step 12, dest 255
+blue start 243, step -12, dest 0
+red start 243, step -12, dest 0
+green start 12, step 12, dest 255
+blue start 12, step 12, dest 255
+green start 243, step -12, dest 0
+
+red start 24, step 12, dest 255
+blue start 231, step -12, dest 0
+red start 231, step -12, dest 0
+green start 24, step 12, dest 255
+blue start 24, step 12, dest 255
+green start 231, step -12, dest 0
+
+red start 36, step 12, dest 255
+blue start 219, step -12, dest 0
+red start 219, step -12, dest 0
+green start 36, step 12, dest 255
+blue start 36, step 12, dest 255
+green start 219, step -12, dest 0
+
+red start 48, step 12, dest 255
+blue start 207, step -12, dest 0
+red start 207, step -12, dest 0
+green start 48, step 12, dest 255
+blue start 48, step 12, dest 255
+green start 207, step -12, dest 0
+
+red start 60, step 12, dest 255
+blue start 195, step -12, dest 0
+red start 195, step -12, dest 0
+green start 60, step 12, dest 255
+blue start 60, step 12, dest 255
+green start 195, step -12, dest 0
+
+red start 72, step 12, dest 255
+blue start 183, step -12, dest 0
+red start 183, step -12, dest 0
+green start 72, step 12, dest 255
+blue start 72, step 12, dest 255
+green start 183, step -12, dest 0
+
+red start 84, step 12, dest 255
+blue start 171, step -12, dest 0
+red start 171, step -12, dest 0
+green start 84, step 12, dest 255
+blue start 84, step 12, dest 255
+green start 171, step -12, dest 0
+
+red start 96, step 12, dest 255
+blue start 159, step -12, dest 0
+red start 159, step -12, dest 0
+green start 96, step 12, dest 255
+blue start 96, step 12, dest 255
+green start 159, step -12, dest 0
+
+red start 108, step 12, dest 255
+blue start 147, step -12, dest 0
+red start 147, step -12, dest 0
+green start 108, step 12, dest 255
+blue start 108, step 12, dest 255
+green start 147, step -12, dest 0
+
+red start 120, step 12, dest 255
+blue start 135, step -12, dest 0
+red start 135, step -12, dest 0
+green start 120, step 12, dest 255
+blue start 120, step 12, dest 255
+green start 135, step -12, dest 0
+
+red start 132, step 12, dest 255
+blue start 123, step -12, dest 0
+red start 123, step -12, dest 0
+green start 132, step 12, dest 255
+blue start 132, step 12, dest 255
+green start 123, step -12, dest 0
+
+red start 144, step 12, dest 255
+blue start 111, step -12, dest 0
+red start 111, step -12, dest 0
+green start 144, step 12, dest 255
+blue start 144, step 12, dest 255
+green start 111, step -12, dest 0
+
+red start 156, step 12, dest 255
+blue start 99, step -12, dest 0
+red start 99, step -12, dest 0
+green start 156, step 12, dest 255
+blue start 156, step 12, dest 255
+green start 99, step -12, dest 0
+

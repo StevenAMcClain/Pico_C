@@ -1,0 +1,528 @@
+// File: parser.c
+
+#include "common.h"
+#include "parms.h"
+
+#include <string.h>
+#include <ctype.h>
+
+#include <stdio.h>
+#include "error.h"
+#include "parser.h"
+
+
+PUBLIC void Parm_Clear(parameter_t* parm)
+{
+    memset(parm, 0, sizeof(parameter_t));      // Start with empty parm.
+}
+
+
+PUBLIC void Parm_Reset_Parse_State(parm_parse_state_t *pps)
+{
+    memset(pps, 0, sizeof(parm_parse_state_t));
+    pps->word_reader.wordp = pps->word_reader.word;
+}
+
+
+PRIVATE bool check_binary(uint8_t* ptr)
+{
+    if (*ptr == 0)   // empty string is not valid binary.
+    {
+        POST_ERROR("0b is not valid binary!");
+        return false;
+    }
+
+    while (*ptr)
+    {
+        uint8_t ch = *ptr;
+
+        if (ch >= '0' && ch <= '1') { ++ptr; }
+        else 
+        {
+            POST_ERROR("invalid binary character '%c'!", ch); 
+            return false; 
+        }
+    }
+
+    return true;
+}
+
+
+PRIVATE uint32_t convert_binary(uint8_t* ptr)
+{
+    uint32_t val = 0;
+
+    while (*ptr)
+    {
+        uint8_t ch = *ptr;
+
+        if (ch >= '0' && ch <= '1')
+        {
+            if (val & 0x80000000) 
+            {
+                POST_ERROR("binary literal overflow!");
+                return 0;
+            }
+
+            val = (val << 1) + (ch - '0');
+        }
+        else 
+        {
+            POST_ERROR("invalid binary character '%c'!", ch); 
+            return 0;
+        }
+        
+        ++ptr;
+    }
+    return val;
+}
+
+
+PRIVATE bool check_hex(uint8_t* ptr)
+{
+    if (*ptr == 0)   // empty string is not valid hex.
+    {
+        POST_ERROR("0x is not valid hex!");
+        return false;
+    }
+
+    while (*ptr)
+    {
+        uint8_t ch = tolower((unsigned char)*ptr);
+
+        if (  (ch >= '0' && ch <= '9')
+           || (ch >= 'a' && ch <= 'f'))
+        {
+            ++ptr;
+        }
+        else 
+        {
+            POST_ERROR("invalid hex character '%c'!", ch); 
+            return false; 
+        }
+    }
+
+    return true;
+}
+
+
+PRIVATE uint32_t convert_hex(uint8_t* ptr)
+{
+    uint32_t val = 0;
+
+    while (*ptr)
+    {
+        uint8_t ch = tolower((unsigned char)*ptr);
+
+        if (ch >= '0' && ch <= '9')
+        {
+            val = (val << 4) + (ch - '0');
+        }
+        else if (ch >= 'a' && ch <= 'f')
+        {
+            val = (val << 4) + (ch - 'a' + 10);
+        }
+        else 
+        {
+            POST_ERROR("invalid hex character '%c'!", ch); 
+            return 0;
+        }
+        
+        ++ptr;
+    }
+    return val;
+}
+
+
+PRIVATE bool check_decimal(uint8_t* ptr)
+{
+    while (*ptr)
+    {
+        uint8_t ch = *ptr;
+
+        if (ch >= '0' && ch <= '9')
+        {
+            ++ptr;
+        }
+        else 
+        {
+            POST_ERROR("invalid decimal character '%c'!", ch); 
+            return false; 
+        }
+    }
+
+    return true;
+}
+
+
+PRIVATE uint32_t convert_decimal(uint8_t* ptr)
+{
+    uint32_t val = 0;
+
+    while (*ptr)
+    {
+        uint8_t ch = *ptr;
+
+        if (ch >= '0' && ch <= '9')
+        {
+            val = (val * 10) + (ch - '0');
+        }
+        else 
+        {
+            POST_ERROR("invalid decimal character '%c'!", ch); 
+            return 0;
+        }
+        
+        ++ptr;
+    }
+    return val;
+}
+
+
+PRIVATE bool check_float(uint8_t* ptr)
+{
+    bool got_decimal_point = false;
+    bool got_digit = false;
+    bool is_first = true;
+
+    while (*ptr)
+    {
+        char ch = *ptr++;
+
+        if (is_first)
+        {
+            is_first = false;
+            if (ch == '-' || ch == '+') { continue; }   // leading '+' or '-' is ok.
+        }
+
+        if (ch >= '0' && ch <= '9')                 // digits are good.
+        {
+            got_digit = true;
+            continue; 
+        }
+
+        if (ch == '.')                              // allow one decimal point.
+        {
+            if (!got_decimal_point)
+            {
+                got_decimal_point = true;
+                continue;
+            }
+            POST_ERROR("extra decimal point!");
+            return false;                           // too many decimal points.
+        }
+        return false;                               // invalid character.
+    }
+    
+    return got_digit && got_decimal_point;
+}
+
+
+PRIVATE double convert_float(uint8_t* ptr)
+{
+    double val = 0.0;
+    double frac = 0.0;
+    double scale = 1.0;
+    bool got_decimal_point = false;
+    bool is_first = true;
+
+    while (*ptr)
+    {
+        char ch = *ptr++;
+
+        // Leading sign
+        if (is_first)
+        {
+            is_first = false;
+            if (isdigit(*ptr))
+            {
+                if (ch == '-') return -convert_float(ptr);   // recurse on remainder
+                if (ch == '+') continue;
+            }
+            else { POST_ERROR("must have digit after sign\n"); }
+        }
+
+        // Digit
+        if (ch >= '0' && ch <= '9')
+        {
+            if (!got_decimal_point)
+            {
+                val = (val * 10.0) + (ch - '0');
+            }
+            else
+            {
+                scale *= 0.1;
+                frac += (ch - '0') * scale;
+            }
+            continue;
+        }
+
+        // Decimal point
+        if (ch == '.')
+        {
+            if (!got_decimal_point)
+            {
+                got_decimal_point = true;
+                continue;
+            }
+            POST_ERROR("extra decimal point!");
+            return 0.0;
+        }
+
+        POST_ERROR("invalid decimal character '%c'!", ch);
+        return 0.0;
+    }
+
+    return val + frac;
+}
+
+
+PRIVATE void parm_set_val(parameter_t* parm, uint32_t val)
+{
+    if (val <= 0xFF)
+    {
+        parm->data.ui = 0;           // make sure byte can be read using 'ui' or 'b'
+        parm->type =  PARM_TYPE_BYTE;
+        parm->data.b = val;
+    }
+    else
+    {
+        parm->type =  PARM_TYPE_UINT;
+        parm->data.ui = val;
+    }
+}
+
+
+PUBLIC void Parm_Promote(parameter_t* parm)     // Try to convert word to other types.
+{
+    char *word = parm->data.word;
+    size_t len = strlen(word);
+    char ch = tolower((unsigned char)*word);
+
+    printf("%s: start as type %d, flag %d\n", __func__, parm->type, parm->flag);
+
+    if (check_float(word))
+    {
+        double val = convert_float(word);
+
+        parm->type = PARM_TYPE_FLOAT;
+        parm->data.f = val;
+    }
+    else if (ch == '-' || ch == '+')
+    {
+        if (ch == '-') { parm->flag = PARM_FLAG_IS_NEGATIVE; }
+        
+        if (check_decimal(word + 1))
+        {
+            uint32_t val = convert_decimal(word + 1);
+
+            if (val & 0x80000000)
+            {
+                POST_ERROR("signed value too large %d!", val);
+            }
+            else
+            {
+                parm->type =  PARM_TYPE_INT;
+                parm->data.i = (parm->flag == PARM_FLAG_IS_NEGATIVE) ? -val : val;
+            }
+        }
+    }
+    else if (ch == '\'')
+    {
+        if (len == 3)
+        {
+            if (*(word + 2) == '\'')
+            {
+                int val = *(word + 1);
+                parm->data.ui = 0;           // make sure byte can be read using 'ui' or 'b'
+                parm->type = PARM_TYPE_BYTE;
+                parm->flag = PARM_FLAG_IS_CHARACTER;
+                parm->data.b = val;
+            }
+            else { POST_ERROR("expecting closing quote got '%c'", parm->data.word[2]); }
+        }
+        else { POST_ERROR("invalid character '%s'", parm->data.word); }
+    }
+    else if (ch == '0')
+    {
+        if (len == 1)
+        {
+            parm->data.ui = 0;           // make sure byte can be read using 'ui' or 'b'
+            parm->type = PARM_TYPE_BYTE;    //  A single '0' is a byte.
+            parm->data.b = 0;
+        }
+        else   // len > 1
+        {
+            ch = tolower((unsigned char)*(word + 1));
+
+            if (ch == 'b')
+            {
+                if (check_binary(word + 2))
+                {
+                    parm->flag = PARM_FLAG_IS_BINARY;
+
+                    parm_set_val(parm, convert_binary(word + 2));
+                }
+            }
+            else if (ch == 'x')
+            {
+                if (check_hex(word + 2))
+                {
+                    parm->flag = PARM_FLAG_IS_HEXIDECIMAL;
+
+                    parm_set_val(parm, convert_hex(word + 2));
+                }
+            }
+            else if (ch >= '0' && ch <= '9')
+            {
+                if (check_decimal(word))
+                {
+                    parm->type = PARM_TYPE_UINT;
+
+                    parm_set_val(parm, convert_decimal(word));
+                }
+            }
+            else { POST_ERROR("bad character '%c'", ch); }
+        }
+    }
+    else if (ch >= '0' && ch <= '9')
+    {
+        if (check_decimal(word))
+        {
+            parm->type = PARM_TYPE_UINT;
+
+            parm_set_val(parm, convert_decimal(word));
+        }
+    }
+
+    printf("%s: end as type %d, flag %d\n", __func__, parm->type, parm->flag);
+}
+
+
+PUBLIC parm_char_result_t Parm_Process_Character(parm_parse_state_t* state, parameter_t* parm, uint8_t ch)
+{
+    if (parm->type == PARM_TYPE_UNDEFINED)
+    {
+        parm->type = PARM_TYPE_WORD;
+        Word_Reader_Reset(&state->word_reader);
+        return Word_Reader_Add(&state->word_reader, ch) ? PARM_CHAR_OK : PARM_CHAR_OVERFLOW;
+    }
+    else if (parm->type == PARM_TYPE_WORD)
+    {
+        if (!IS_SPACE(ch))
+        {
+            return Word_Reader_Add(&state->word_reader, ch) ? PARM_CHAR_OK : PARM_CHAR_OVERFLOW;
+        }
+
+        printf("%s: GOT WORD '%s'\n", __func__, state->word_reader.word);
+        return PARM_CHAR_TERMINATOR;
+    }
+
+    POST_ERROR("Invalid parm->type %d\n", parm->type);
+    return PARM_CHAR_TERMINATOR;   // fail safe
+}
+
+// ===============================================================================================
+
+// Converts a uint32_t to a trimmed binary string.
+// Always prints at least "0".
+char* to_binary_trim(uint32_t v, char* buf)
+{
+    int started = 0;
+    int pos = 0;
+
+    for (int i = 31; i >= 0; i--)
+    {
+        if (v & (1u << i))
+            started = 1;
+
+        if (started)
+            buf[pos++] = (v & (1u << i)) ? '1' : '0';
+    }
+
+    if (!started)
+        buf[pos++] = '0';
+
+    buf[pos] = '\0';
+    return buf;
+}
+
+
+PUBLIC void Parm_toString(parameter_t* parm, char* buff, size_t buff_size)
+{
+    *buff = 0;  --buff_size;
+
+    switch (parm->type)
+    {
+        case PARM_TYPE_UNDEFINED:
+        {
+            snprintf(buff, buff_size, "Parameter undefined\n");
+            break;
+        }
+        case PARM_TYPE_BYTE:      // unsigned 8-bit integer.
+        {
+            uint8_t val = parm->data.b;
+
+            if (parm->flag == PARM_FLAG_IS_BINARY)
+            {
+                char bin[33];
+                snprintf(buff, buff_size, "Parameter bin: 0b%s\n", to_binary_trim(val, bin));
+            }
+            else if (parm->flag == PARM_FLAG_IS_CHARACTER )
+            {
+                snprintf(buff, buff_size, "Parameter char: '%c'\n", val);
+            }
+            else if (parm->flag == PARM_FLAG_IS_HEXIDECIMAL )
+            {
+                snprintf(buff, buff_size, "Parameter hex: 0x%X\n", val);
+            }
+            else
+            {
+                snprintf(buff, buff_size, "Parameter byte: %d\n", val);
+            }
+            break;
+        }
+        case PARM_TYPE_INT:       // signed 32-bit integer.
+        {
+            snprintf(buff, buff_size, "Parameter int: %d\n", parm->data.i);
+            break;
+        }
+        case PARM_TYPE_UINT:      // unsigned 32-bit integer.
+        {
+            uint32_t val = parm->data.ui;
+
+            if (parm->flag == PARM_FLAG_IS_BINARY)
+            {
+                char bin[33];
+                snprintf(buff, buff_size, "Parameter ubin: 0b%s\n", to_binary_trim(val, bin));
+            }
+            else if (parm->flag == PARM_FLAG_IS_HEXIDECIMAL )
+            {
+                snprintf(buff, buff_size, "Parameter uhex: 0x%X\n", val);
+            }
+            else
+            {
+                snprintf(buff, buff_size, "Parameter uint: %u\n", val);
+            }
+            break;
+        }
+        case PARM_TYPE_FLOAT:     // Floating point.
+        {
+            snprintf(buff, buff_size, "Parameter float: %f\n", parm->data.f);
+            break;
+        }
+        case PARM_TYPE_WORD:
+        {
+            snprintf(buff, buff_size, "Parameter word: \"%s\"\n", parm->data.word);
+            break;
+        }
+        default:
+        {
+            snprintf(buff, buff_size, "Parameter type undefined: %d\n", parm->type);
+            break;
+        }
+    }
+}
+
+
+// End of file: parms.c
