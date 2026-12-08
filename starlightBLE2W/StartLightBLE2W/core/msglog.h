@@ -8,7 +8,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-//#include <string.h>
+#include <string.h>
 
 typedef struct msglog
 {
@@ -32,11 +32,13 @@ typedef struct msglog
 // Lines are packed back to back, each null-terminated.
 #define MSGLOG_FOREACH(l, p) for (char* p = (l)->buff; p && p < (l)->bptr; p += strlen(p) + 1)
 
-void MsgLog_Set_Buffer(msglog_t* l, char* buff, size_t size);
-void MsgLog_Clear(msglog_t* l);
-bool MsgLog_Posted(const msglog_t* l);
-void MsgLog_Add(msglog_t* l, const char* msg, bool cut);
-void MsgLog_Dump(msglog_t* l, const char* header);
-void MsgLog_Flush(msglog_t* l, const char* header);
+extern void MsgLog_Init(msglog_t* l);
+extern void MsgLog_Set_Buffer(msglog_t* l, char* buff, size_t size);
+extern void MsgLog_Clear(msglog_t* l);
+extern bool MsgLog_Posted(const msglog_t* l);
+extern void MsgLog_Add(msglog_t* l, const char* msg, bool cut);
+extern void MsgLog_Dump(msglog_t* l, const char* header);
+extern void MsgLog_Flush(msglog_t* l, const char* header);
+
 
 // End file: msglog.h

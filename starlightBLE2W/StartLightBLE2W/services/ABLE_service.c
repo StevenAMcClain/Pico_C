@@ -16,7 +16,6 @@
 #include "hashtab.h"
 #include "notifier.h"
 #include "picopins.h"
-// #include "picopwm.h"
 
 #include "io_service_bus.h"
 #include "io_service_gpio.h"
@@ -173,69 +172,6 @@ PUBLIC uint16_t Att_Apply_Read(handle_t handle, uint8_t* buffer, uint16_t buffer
 
     return rval;
 }
-
-// PUBLIC bool Att_Apply_Write(handle_t handle, const uint8_t* buffer, uint16_t buffer_size)
-// {
-//     bool got_one = false;
-//     ATT_VALUE* att_value = Att_Values_Find(handle);
-
-//     if (att_value)
-//     {
-//         if (handle == att_value->handle)
-//         {
-//             uint32_t val;
-
-//                  if (buffer_size == 1) { val = BUILD_VAL(buffer); }
-//             else if (buffer_size == 2) { val = BUILD_2_VAL(buffer); }
-//             else if (buffer_size == 4) { val = BUILD_4_VAL(buffer); }
-//             else { return POST_ERROR("invalid len expect 1,2,4 got %d", buffer_size); }
-
-//             got_one = device_write(att_value->type, att_value, val);
-
-//             if (!got_one) { POST_ERROR("can't handle iotype %d!\n", att_value->type); }
-//         }
-//         else  // Ignore: CCCD Writes. 
-//         {
-//             DBG(0, DEBUG_BLESERVICE, "CCCD write (%x)!\n", handle);
-//             att_value->cccd = *buffer;
-//             got_one = true; 
-//         }
-//     }
-//     else { POST_ERROR("no att_value!"); }
-
-//     return got_one;
-// }
-
-
-// PUBLIC uint16_t Att_Apply_Read(handle_t handle, uint8_t* buffer, uint16_t buffer_size)
-// {
-//     uint16_t rval = 0;
-//     ATT_VALUE* att_value = Att_Values_Find(handle);
-
-//     if (att_value)
-//     {
-//         if (handle == att_value->handle)
-//         {
-//             rval = device_read(att_value->type, att_value, buffer, buffer_size);
-
-//             if (!rval) { POST_ERROR("can't handle iotype %d!\n", att_value->type); }
-//         }
-//         else  // Ignore: CCCD Writes. 
-//         {
-//             DBG(0, DEBUG_BLESERVICE, "CCCD read (%x).\n", handle);
-
-//             if (buffer && buffer_size >= 2)
-//             {
-//                 *buffer = 0;  *(buffer + 1) = att_value->cccd ? 1 : 0;
-//             }
-            
-//             rval = 2;
-//         }
-//     }
-//     else { POST_ERROR("no att_value!"); }
-
-//     return rval;
-// }
 
 
 // -----------------------------------------------------------------------------

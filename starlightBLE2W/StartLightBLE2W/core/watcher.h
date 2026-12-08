@@ -5,7 +5,7 @@
 
 #include "common.h"
 
-#define MAX_WATCHER_RECORDS 10
+#define MAX_WATCHER_RECORDS 10      // Just a hint.  
 #define MAX_WATCHER_BUFFER_SIZE 80
 #define WATCHER_BUFFER_SIZE (MAX_WATCHER_RECORDS * MAX_WATCHER_BUFFER_SIZE)
 
@@ -20,7 +20,7 @@ extern bool Watcher_Posted(void);   // returns true if watchers have been posted
 
 extern void Watcher_Dump(void);
 
-extern void Watcher_Post(const char* /*fmt*/, ...);
+extern void Watcher_Post(const char* /*fmt*/, ...)  __attribute__((format(printf, 1, 2)));
 
 extern void Watcher_Flush(void);
 

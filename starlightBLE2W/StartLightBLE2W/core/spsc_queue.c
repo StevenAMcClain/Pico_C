@@ -1,7 +1,7 @@
 // File: spsc_queue.c
 
 #include "common.h"
-#include "spsc_queue.h"
+#include "spsc_queue.h"             // Lock-free single-producer/single-consumer queue between cores.
 #include "conn.h"
 
 #include <hardware/sync.h>

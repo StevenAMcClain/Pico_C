@@ -3,7 +3,7 @@
 
 // No TCP/IP stack needed for BLE-only
 #define NO_SYS                      1
-#define LWIP_RAW                    1
+#define LWIP_RAW                    0
 #define LWIP_NETCONN                0
 #define LWIP_SOCKET                 0
 

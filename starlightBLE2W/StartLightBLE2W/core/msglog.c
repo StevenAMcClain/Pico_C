@@ -59,11 +59,8 @@ PRIVATE void msglog_ensure(msglog_t* l)
 PUBLIC void MsgLog_Init(msglog_t* l)
 {
     if (!l) { return; }
-    if (l) { msglog_ensure(l); }
 
-    // Initialize the synchronization primitive before publishing the log
-    // to either core.
-    critical_section_init(&l->lock);
+    msglog_ensure(l);
 
     l->buff = NULL;
     l->size = 0;
@@ -73,9 +70,6 @@ PUBLIC void MsgLog_Init(msglog_t* l)
     l->busy = false;
     l->dropped = 0;
     l->truncated = 0;
-
-    l->dump = NULL;
-    l->header = NULL;
 }
 
 
@@ -252,10 +246,14 @@ PUBLIC void MsgLog_Dump(msglog_t* l, const char* header)
 // Flush
 // -----------------------------------------------------------------------------
 
+// Dump the buffered lines (if there is a dump callback), then empty the buffer.
+// Skipped entirely while another dump or add is in progress.
+//
 PUBLIC void MsgLog_Flush(msglog_t* l, const char* header)
 {
     if (!l) { return; }
-    if (l) { msglog_ensure(l); }
+
+    msglog_ensure(l);
 
     critical_section_enter_blocking(&l->lock);
 
@@ -271,15 +269,17 @@ PUBLIC void MsgLog_Flush(msglog_t* l, const char* header)
     {
         l->busy = true;
 
-        MsgLog_Dump_Busy(l, header);
+        MsgLog_Dump_Busy(l, header);        // Releases the lock while the callback runs.
 
         // Clear only after the callback has finished.
         MsgLog_Clear_Locked(l);
 
         l->busy = false;
     }
-    else if (!posted)
+    else
     {
+        // Nothing posted, or nobody to dump to: either way, leave the buffer empty.
+        // (Before, posted lines with no dump callback were never cleared.)
         MsgLog_Clear_Locked(l);
     }
 
@@ -289,137 +289,3 @@ PUBLIC void MsgLog_Flush(msglog_t* l, const char* header)
 
 // End file: msglog.c
 
-#ifdef COMMENT
-// File: msglog.c
-
-#include "common.h"
-#include "msglog.h"
-
-#include <string.h>
-
-
-PUBLIC void MsgLog_Clear(msglog_t* l)
-{
-    if (l->buff && l->size) { *l->buff = 0; }
-    l->bptr = l->buff;
-    l->free = l->size;
-}
-
-
-PUBLIC void MsgLog_Set_Buffer(msglog_t* l, char* buff, size_t size)
-{
-    l->buff = buff;
-    l->size = size;
-    MsgLog_Clear(l);
-}
-
-
-PUBLIC bool MsgLog_Posted(const msglog_t* l) 
-{ 
-    return l->buff && l->bptr != l->buff; 
-}
-
-
-PUBLIC void MsgLog_Add(msglog_t* l, char* msg, bool cut)
-{
-    if (l->busy) { ++l->dropped; return; }
-    l->busy = true;
-
-    size_t len = strlen(msg) + 1;                       // Including the null.
-
-    if (len > 1 && l->buff && l->size >= 2)
-    {
-        if (len > l->size) { len = l->size; cut = true; }
-
-        if (cut)
-        {
-            if (len >= 4) { memcpy(msg + len - 4, "...", 3); }
-            msg[len - 1] = 0;
-            ++l->truncated;
-        }
-
-        if (len > l->free)
-        {
-            l->dump(l, l->header);                      // busy is set: nested Adds are dropped.
-            MsgLog_Clear(l);
-        }
-
-        memcpy(l->bptr, msg, len);
-        l->bptr += len;
-        l->free -= len;
-    }
-
-    l->busy = false;
-}
-
-
-PUBLIC void MsgLog_Dump(msglog_t* l, const char* header)
-{
-    l->busy = true;
-    l->dump(l, header);
-    l->busy = false;
-}
-
-
-PUBLIC void MsgLog_Flush(msglog_t* l, const char* header)
-{
-    if (MsgLog_Posted(l)) { MsgLog_Dump(l, header); }
-    MsgLog_Clear(l);
-}
-#endif // COMMENT
-
-
-#ifdef COMMENT
-#include <string.h>
-#include <stdlib.h>
-
-
-void MsgLog_Clear(msglog_t* l)
-{
-    if (l->buff && l->size) *l->buff = 0;
-    l->bptr = l->buff;
-    l->free = l->size;
-}
-
-bool MsgLog_Posted(const msglog_t* l) { return l->bptr != l->buff; }
-
-void MsgLog_VPost(msglog_t* l, const char* fmt, va_list args)
-{
-    if (l->busy) { ++l->dropped; return; }
-    l->busy = true;
-
-    int n = vsnprintf(l->scratch, l->scratch_size, fmt, args);
-    size_t len = strlen(l->scratch) + 1;
-
-    if (len > 1 && l->buff && l->size >= 2)
-    {
-        if (n < 0 || (size_t)n >= l->scratch_size || len > l->size)
-        {
-            if (len > l->size) len = l->size;
-            if (len >= 4) memcpy(l->scratch + len - 4, "...", 3);
-            l->scratch[len - 1] = 0;
-            ++l->truncated;
-        }
-
-        if (len > l->free)
-        {
-            l->dump(l);            // busy is still set, so nested posts are dropped
-            MsgLog_Clear(l);
-        }
-
-        memcpy(l->bptr, l->scratch, len);
-        l->bptr += len;
-        l->free -= len;
-    }
-
-    l->busy = false;
-}
-
-void MsgLog_Flush(msglog_t* l)
-{
-    if (MsgLog_Posted(l)) { l->busy = true; l->dump(l); l->busy = false; }
-    MsgLog_Clear(l);
-}
-#endif   // COMMENT
-
-// End file: msglog.c

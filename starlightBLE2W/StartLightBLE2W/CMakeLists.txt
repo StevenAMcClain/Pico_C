@@ -24,6 +24,7 @@ if (EXISTS ${picoVscode})
 endif()
 # ====================================================================================
 set(PICO_BOARD sparkfun_iotredboard_rp2350 CACHE STRING "Board type")
+set(PICO_PLATFORM rp2350-arm-s)
 
 # Pull in Raspberry Pi Pico SDK (must be before project)
 include(pico_sdk_import.cmake)
@@ -44,6 +45,35 @@ set(CMAKE_BUILD_TYPE Debug)
 
 add_compile_options(-Wall -Wextra)                      # Extra checking for all source files
 
+
+file(GLOB_RECURSE PROJECT_SOURCES
+    ${CMAKE_SOURCE_DIR}/core/*.c
+    ${CMAKE_SOURCE_DIR}/commands/*.c
+    ${CMAKE_SOURCE_DIR}/device/*.c
+    ${CMAKE_SOURCE_DIR}/lib/*.c
+    ${CMAKE_SOURCE_DIR}/services/*.c
+    ${CMAKE_SOURCE_DIR}/shell/*.c
+)
+
+add_custom_command(
+    OUTPUT ${CMAKE_BINARY_DIR}/version.stamp
+    COMMAND python
+            ${CMAKE_SOURCE_DIR}/tools/bump_sw_rev.py
+            ${CMAKE_SOURCE_DIR}/core/version.h
+    COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/version.stamp
+    DEPENDS
+            ${PROJECT_SOURCES}
+            ${CMAKE_SOURCE_DIR}/tools/bump_sw_rev.py
+    VERBATIM
+)
+
+add_custom_target(build_version
+    DEPENDS ${CMAKE_BINARY_DIR}/version.stamp
+)
+
+
+
+
 # Add executable. Default name is the project name, version 0.1
 
 add_executable(StartLightBLE2W 
@@ -63,10 +93,12 @@ add_executable(StartLightBLE2W
 
     core/BLECore.c
     core/conn.c
+    core/error.c
     core/msglog.c
     core/notifier.c
     core/nus_service.c
     core/spsc_queue.c
+    core/stack_monitor.c
     core/watcher.c
 
     device/debug_pin.c
@@ -80,13 +112,12 @@ add_executable(StartLightBLE2W
     lib/balloc.c
     lib/config.c
     lib/debug.c
-    lib/error.c
     lib/globmatch.c
     lib/hashtab.c
     lib/heap.c
 
-    services/dev_info_service.c
     services/ABLE_service.c
+    services/dev_info_service.c
     services/io_service_gpio.c
     services/io_service_pwm.c
     services/io_service_bus.c
@@ -106,21 +137,39 @@ add_executable(StartLightBLE2W
     shell/variables.c
     )
 
+
+add_dependencies(${PROJECT_NAME} build_version)
+
+
 pico_set_program_name(StartLightBLE2W "StartLightBLE2W")
 pico_set_program_version(StartLightBLE2W "0.1")
+
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    PICO_STACK_SIZE=4096
+    PICO_CORE1_STACK_SIZE=4096
+)
+
 
 # Generate PIO header
 pico_generate_pio_header(StartLightBLE2W ${CMAKE_CURRENT_LIST_DIR}/device/ws2812.pio)
 
 # target_link_options(StartLightBLE2W PRIVATE -T custom.ld)
 
+target_link_options(StartLightBLE2W PRIVATE -Wl,--print-memory-usage)
+
 # set_target_properties(StartLightBLE2W PROPERTIES PICO_TARGET_LINKER_SCRIPT 
 #     ${CMAKE_SOURCE_DIR}/StartLightBLE2W.ld)
 # pico_add_linker_script(StartLightBLE2W custom.ld)
 
+
+target_compile_definitions(${PROJECT_NAME} PRIVATE STACK_USE_MSPLIM=1)    # RP2350 Only!
+
 # Modify the below lines to enable/disable output over UART/USB
 pico_enable_stdio_uart(StartLightBLE2W 1)
 pico_enable_stdio_usb(StartLightBLE2W 0)
+
+pico_add_extra_outputs(${PROJECT_NAME})
+
 
 # Add the standard include files to the build
 target_include_directories(StartLightBLE2W PRIVATE
@@ -152,8 +201,5 @@ target_link_libraries(StartLightBLE2W
         )
 
 #        pico_malloc 
-
 #        pico_cyw43_arch_none
 
-
-pico_add_extra_outputs(StartLightBLE2W)

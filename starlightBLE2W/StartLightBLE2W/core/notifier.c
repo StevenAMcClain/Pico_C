@@ -8,12 +8,15 @@
 #include <string.h>
 
 #include <btstack.h>
+#include <hardware/sync.h>              // __dmb(), __sev(), get_core_num()
 #include <pico/sync.h>
+#include <pico/time.h>                  // best_effort_wfe_or_timeout(), make_timeout_time_ms()
 #include <pico/util/queue.h>
 
 #include "BLECore.h"
 #include "conn.h"
-#include "error.h"
+//#include "error.h"
+#include "nus_service.h"                // nus_service_notify_enabled()
 
 
 // Last MTU seen by any slot. Diagnostic only; each send reads its own link's MTU.
@@ -26,8 +29,10 @@ PUBLIC uint32_t Last_MTU = 0;
 
 #define NOTIFICATION_CHUNK_SIZE (MAX_MTU_SIZE - 3)
 
-// Per slot. One entry is about 250 bytes, so 8 entries is 2 KB per slot. This also
-// caps the largest single message at 8 * NOTIFICATION_CHUNK_SIZE bytes.
+// Per slot. One entry is about 250 bytes, and queue_t allocates one extra element, so this
+// is roughly 2.2 KB per slot. Notifier_Post_buffer() (non-blocking) rejects any message
+// larger than MAX_NOTIFICATIONS_QUEUE * NOTIFICATION_CHUNK_SIZE bytes (about 1.9 KB).
+// Notifier_Post_buffer_wait() (core 1) has no size limit: it streams through the queue.
 #define MAX_NOTIFICATIONS_QUEUE 8
 
 typedef struct
@@ -155,13 +160,26 @@ PUBLIC void Notifier_Initialize(void)
 }
 
 
-// BTstack thread only. Call on connect and on disconnect for the slot.
+// BTstack thread only. Call on both connect and disconnect.
 //
-// Does NOT touch 'pending': if a task is already registered the handler clears it,
-// and clearing it here could queue the same registration twice.
+// Resets all per-slot notifier state:
 //
-// Clears 'requested': after a disconnect BTstack should not call send_reg back. I'm not
-// certain it discards the request in every version, so verify (see notes).
+//   - Discards the current partially-sent notification.
+//   - Empties the queued notification backlog.
+//   - Clears the dropped-message counter.
+//   - Clears the ATT send-request state.
+//
+// Queued notifications are already generation-tagged and stale chunks are
+// discarded automatically after a slot is reused. Resetting here is still
+// important because it immediately releases memory, prevents queue buildup,
+// and guarantees that each new connection starts with an empty notifier.
+//
+// Does NOT touch the connection table or CCCD state. Call
+// nus_service_reset() separately when resetting a connection.
+//
+// Clears 'requested' so the next connection starts clean. Any stale callback
+// state associated with the previous connection must not be carried forward
+// after a slot reset.
 //
 PUBLIC void Notifier_Reset(int slot)
 {
@@ -178,13 +196,47 @@ PUBLIC void Notifier_Reset(int slot)
 
     s->dropped   = 0;
     s->requested = false;
+
+    __sev();                              // Wake a core 1 producer waiting on this slot.
 }
 
 
 // -----------------------------------------------------------------------------
-// Queue a buffer for notification on one connection. Splits into
-// NOTIFICATION_CHUNK_SIZE pieces. The data is copied. Safe from either core
-// (queue_t is spinlock protected; no BTstack calls here).
+// Producers (either core)
+// -----------------------------------------------------------------------------
+
+// Queue as many chunks as currently fit, advancing *buffer and *size. Returns true if
+// anything was queued. Stops (without error) when the queue is full.
+PRIVATE bool post_chunks(slot_t* s, uint8_t gen, uint16_t attr_handle, const char** buffer, uint16_t* size)
+{
+    bool queued = false;
+
+    while (*size)
+    {
+        notification_buff_t note;          // Not zero-initialised: only 'length' bytes are used.
+
+        note.handle = attr_handle;
+        note.offset = 0;
+        note.gen    = gen;
+        note.length = (*size > NOTIFICATION_CHUNK_SIZE) ? NOTIFICATION_CHUNK_SIZE : *size;
+
+        memcpy(note.buffer, *buffer, note.length);
+
+        if (!queue_try_add(&s->queue, &note)) { break; }
+
+        queued   = true;
+        *buffer += note.length;
+        *size   -= note.length;
+    }
+
+    return queued;
+}
+
+
+// Safe from either core. Never waits. Copies the data and splits it into
+// NOTIFICATION_CHUNK_SIZE pieces. Rejects the whole message if it can't fit right now,
+// which includes any message larger than MAX_NOTIFICATIONS_QUEUE chunks (about 1.9 KB):
+// use Notifier_Post_buffer_wait() from core 1 for those.
 //
 // Returns false if nothing was queued or the message was truncated.
 //
@@ -194,11 +246,13 @@ PUBLIC bool Notifier_Post_buffer(int slot, uint16_t attr_handle, const char* buf
 
     if (!s || !notifier_initialized || !attr_handle || !buffer || !buffer_size) { return false; }
 
-    if (Conn_Handle(slot) == HCI_CON_HANDLE_INVALID) { return false; }
-
-    // Captured once. If the slot is freed and reused while we queue, the chunks carry the
-    // old generation and the sender discards them instead of delivering them to the new client.
+    // Read the generation BEFORE checking the handle. If the slot is freed and reused after
+    // this read, the chunks carry the old generation and the sender discards them. (Reading
+    // it after the check let a reused slot hand the old client's data to the new client.)
     uint8_t gen = Conn_Gen(slot);
+    __dmb();                                    // Order the gen read before the handle read.
+
+    if (Conn_Handle(slot) == HCI_CON_HANDLE_INVALID) { return false; }
 
     // Reject the whole message up front if it clearly can't fit, so the receiver doesn't get
     // a truncated message. (Racy against other producers, so the per-chunk check is still needed.)
@@ -210,37 +264,59 @@ PUBLIC bool Notifier_Post_buffer(int slot, uint16_t attr_handle, const char* buf
         return false;
     }
 
-    bool result = true;
-    bool queued = false;
+    bool queued = post_chunks(s, gen, attr_handle, &buffer, &buffer_size);
 
-    while (buffer_size)
-    {
-        notification_buff_t note;          // Not zero-initialised: only 'length' bytes are used.
-
-        note.handle = attr_handle;
-        note.offset = 0;
-        note.gen    = gen;
-        note.length = (buffer_size > NOTIFICATION_CHUNK_SIZE) ? NOTIFICATION_CHUNK_SIZE : buffer_size;
-
-        memcpy(note.buffer, buffer, note.length);
-
-        if (!queue_try_add(&s->queue, &note))
-        {
-            ++s->dropped;
-            result = false;
-            break;
-        }
-
-        queued = true;
-
-        buffer      += note.length;
-        buffer_size -= note.length;
-    }
+    if (buffer_size) { ++s->dropped; }          // Lost a race with another producer.
 
     // Kick the pipeline whenever ANYTHING was queued, even on a partial post.
     if (queued) { notifier_schedule(s); }
 
-    return result;
+    return buffer_size == 0;
+}
+
+
+// Core 1. Same as Notifier_Post_buffer(), but a message of any size is accepted: when the
+// slot's queue is full it waits for core 0 to drain it, up to timeout_ms. Returns false if
+// the client disconnected or the wait timed out; part of the message may already have
+// been sent in that case.
+//
+// On core 0 this falls back to the non-blocking version, because core 0 is what drains
+// the queues and waiting there would deadlock.
+//
+PUBLIC bool Notifier_Post_buffer_wait(int slot, uint16_t attr_handle, const char* buffer,
+                                      uint16_t buffer_size, uint32_t timeout_ms)
+{
+    if (get_core_num() == 0) { return Notifier_Post_buffer(slot, attr_handle, buffer, buffer_size); }
+
+    slot_t* s = slot_ptr(slot);
+
+    if (!s || !notifier_initialized || !attr_handle || !buffer || !buffer_size) { return false; }
+
+    uint8_t gen = Conn_Gen(slot);
+    __dmb();
+
+    if (Conn_Handle(slot) == HCI_CON_HANDLE_INVALID) { return false; }
+
+    absolute_time_t deadline = make_timeout_time_ms(timeout_ms);
+
+    while (true)
+    {
+        post_chunks(s, gen, attr_handle, &buffer, &buffer_size);
+
+        // Always kick: either everything is queued, or the queue is full and core 0 must drain it.
+        notifier_schedule(s);
+
+        if (!buffer_size) { return true; }
+
+        // Gone, or the slot was reused by a new client: stop rather than feed the wrong one.
+        if (Conn_Handle(slot) == HCI_CON_HANDLE_INVALID || Conn_Gen(slot) != gen) { return false; }
+
+        if (best_effort_wfe_or_timeout(deadline))       // Timed out.
+        {
+            ++s->dropped;
+            return false;
+        }
+    }
 }
 
 
@@ -282,7 +358,7 @@ PRIVATE void notifier_send_cb(void* context)
     {
         uint32_t dropped = s->dropped;
         s->dropped = 0;
-        POST_ERROR("slot %d: %lu notification(s) dropped (queue full).\n", slot, (unsigned long)dropped);
+        DBG(0, DEBUG_BLUETOOTH, "slot %d: %lu message(s) dropped (queue full or timed out).\n", slot, (unsigned long)dropped);
     }
 
     hci_con_handle_t handle = Conn_Handle(slot);
@@ -300,7 +376,20 @@ PRIVATE void notifier_send_cb(void* context)
     {
         if (!queue_try_remove(&s->queue, note)) { return; }
 
+        __sev();                                // Space freed: wake a core 1 producer waiting for room.
+
         if (note->gen != Conn_Gen(slot)) { note->length = 0; }
+    }
+
+    // The client turned notifications off while this was queued. Sending would fail, and
+    // retrying wouldn't help, so discard the chunk and carry on with the rest of the queue.
+    if (!nus_service_notify_enabled(slot, note->handle))
+    {
+        note->length = 0;
+        note->offset = 0;
+
+        if (!queue_is_empty(&s->queue)) { notifier_request_send(s); }
+        return;
     }
 
     uint32_t mtu = att_server_get_mtu(handle);
@@ -308,9 +397,11 @@ PRIVATE void notifier_send_cb(void* context)
 
     if (mtu <= 3)
     {
-        POST_ERROR("Notifier: slot %d invalid MTU=%lu", slot, (unsigned long)mtu);
+        DBG(0, DEBUG_BLUETOOTH, "slot %d invalid MTU=%lu\n", slot, (unsigned long)mtu);
         note->length = 0;                // Drop it rather than stall the pipeline.
         note->offset = 0;
+
+        if (!queue_is_empty(&s->queue)) { notifier_request_send(s); }
         return;
     }
 
@@ -320,6 +411,8 @@ PRIVATE void notifier_send_cb(void* context)
 
     int err = att_server_notify(handle, note->handle, note->buffer + note->offset, send_size);
 
+    DBG(0, DEBUG_NOTIFY, "NOTIFY SEND slot=%d handle=0x%04x len=%u data='%.*s' err=%d\n", slot, handle, send_size, (int)send_size, note->buffer + note->offset, err);
+
     if (err)
     {
         if ((err == BTSTACK_ACL_BUFFERS_FULL) || (err == ERROR_CODE_COMMAND_DISALLOWED))
@@ -328,9 +421,9 @@ PRIVATE void notifier_send_cb(void* context)
             return;
         }
 
-        // Anything else (e.g. notifications not enabled on the CCCD) won't fix itself by
-        // retrying. Drop this chunk so the rest of the queue isn't blocked.
-        POST_ERROR("Notifier: slot %d notify=%d", slot, err);
+        // Anything else won't fix itself by retrying. Drop this chunk so the rest of the
+        // queue isn't blocked.
+        DBG(0, DEBUG_BLUETOOTH, "slot %d notify=%d\n", slot, err);
         note->length = 0;
         note->offset = 0;
     }

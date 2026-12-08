@@ -1,6 +1,32 @@
 // File: hashtab.c
-// Open-addressed string hash table with tombstones and value-preserving resize.
-// Slot 0 is reserved so Hash__Lookup() can continue to use 0 as "not found".
+//
+// String hash table with STABLE handles.
+//
+//   entries[]  dense array; the entry's position IS the NAME (slot 0 is reserved so
+//              0 can mean "not found").  Growing entries[] never moves a NAME.
+//   index[]    open-addressed (linear probe) table of uint16 entry numbers.
+//              Only this table is rehashed on growth; NAMEs are untouched.
+//              0 = empty, IDX_TOMB = deleted.
+//
+// Load is measured on index slots in use INCLUDING tombstones, and a rebuild
+// (which drops tombstones) is triggered at 75%, so insert/remove churn can't
+// degrade lookups.
+//
+// Locking:
+//   All table state is protected by one lock per table.  Select at build time:
+//     (default)         Pico SDK mutex_t: IRQs stay enabled, may block, and works
+//                       across both cores.  Not usable from an ISR - which is fine,
+//                       since Lookup(update)/Remove call malloc/free and so can't
+//                       run in an ISR anyway.
+//     HASH_LOCK_CS      Pico SDK critical_section_t (spin lock + IRQs off).  Only
+//                       choose this for very small tables: a rebuild can touch up to
+//                       65536 slots with interrupts disabled.
+//     HASH_LOCK_NONE    No locking (single-threaded / host builds).
+//   Notes:
+//     - Remove() frees the key string after the lock is released.
+//     - Hash__Terminate() requires that no other thread is using the table.
+//     - Hash__Get_Value()/Hash__Set_Value() lock only the table; the pointed-to
+//       value is the caller's to protect.
 
 #include "common.h"
 #include "hashtab.h"
@@ -10,339 +36,377 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MIN_NAMES 32u
-#define LOAD_NUMERATOR 3u
-#define LOAD_DENOMINATOR 4u
+#define MIN_NAMES       32u
+#define MAX_NAME        ((size_t)SHRT_MAX)      // highest valid NAME / entry number
+#define MIN_INDEX       64u                     // index sizes are powers of two
+#define MAX_INDEX       65536u
+#define IDX_EMPTY       0u
+#define IDX_TOMB        0xFFFFu                 // can't collide: entry numbers <= SHRT_MAX
 
-/* NAME is a signed short, so every valid slot index must fit in NAME. */
-#define MAX_CAPACITY ((size_t)SHRT_MAX + 1u)
+
+/* ---------------------------------------------
+ * Lock abstraction
+ * --------------------------------------------- */
+
+#if defined(HASH_LOCK_NONE)
+
+typedef int hash_lock_t;
+#define HASH_LOCK_INIT(l)    ((void)(l))
+#define HASH_LOCK_ENTER(l)   ((void)(l))
+#define HASH_LOCK_EXIT(l)    ((void)(l))
+#define HASH_LOCK_DEINIT(l)  ((void)(l))
+
+#elif defined(HASH_LOCK_CS)
+
+#include "pico/critical_section.h"
+
+typedef critical_section_t hash_lock_t;
+#define HASH_LOCK_INIT(l)    critical_section_init(l)
+#define HASH_LOCK_ENTER(l)   critical_section_enter_blocking(l)
+#define HASH_LOCK_EXIT(l)    critical_section_exit(l)
+#define HASH_LOCK_DEINIT(l)  critical_section_deinit(l)
+
+#else   /* default: mutex */
+
+#include "pico/mutex.h"
+
+typedef mutex_t hash_lock_t;
+#define HASH_LOCK_INIT(l)    mutex_init(l)
+#define HASH_LOCK_ENTER(l)   mutex_enter_blocking(l)
+#define HASH_LOCK_EXIT(l)    mutex_exit(l)
+#define HASH_LOCK_DEINIT(l)  ((void)(l))
+
+#endif
 
 
-PRIVATE size_t hash_str(const char* s)
+typedef struct
 {
-    size_t h = (size_t)146527u;
+    char*    key;           // owned string; NULL => entry is free
+    void*    value;         // user payload
+    uint32_t hash;          // cached, so rebuilds and compares are cheap
+    uint16_t next_free;     // free-entry stack link (valid only while free)
 
-    while (*s != '\0')
-    {
-        h = (h * (size_t)33u) ^ (unsigned char)*s++;
-    }
+} entry_t;
+
+struct hash_table
+{
+    hash_lock_t lock;
+
+    entry_t*  entries;
+    size_t    entry_cap;    // allocated slots (including slot 0)
+    size_t    high;         // highest entry number ever handed out
+    uint16_t  free_head;    // top of free-entry stack, 0 if empty
+    size_t    count;        // live keys
+
+    uint16_t* index;
+    size_t    index_cap;    // power of two
+    size_t    index_used;   // live + tombstones
+};
+
+
+PRIVATE uint32_t hash_str(const char* s)
+{
+    uint32_t h = 2166136261u;                   // FNV-1a
+
+    while (*s != '\0') { h = (h ^ (unsigned char)*s++) * 16777619u; }
+
+    h ^= h >> 16;                               // murmur3 finalizer: good low bits for masking
+    h *= 0x85ebca6bu;
+    h ^= h >> 13;
+    h *= 0xc2b2ae35u;
+    h ^= h >> 16;
 
     return h;
 }
 
 
-/* Return the first usable slot for this key, or 0 if the table has no room. */
-PRIVATE NAME ht_insert_owned(hash_table_t* ht, char* key, void* value)
+PRIVATE size_t index_size_for(size_t keys)      // smallest power of two giving <= 50% load
 {
-    const size_t usable = ht->capacity - 1u;
-    size_t idx = 1u + hash_str(key) % usable;
-    size_t first_tomb = 0u;
+    size_t want = keys * 2u;
+    size_t cap  = MIN_INDEX;
 
-    for (size_t probed = 0; probed < usable; ++probed)
-    {
-        hash_t *slot = &ht->slots[idx];
+    while (cap < want && cap < MAX_INDEX) { cap <<= 1; }
 
-        if (!slot->used)
-        {
-            if (first_tomb != 0u)
-            {
-                slot = &ht->slots[first_tomb];
-            }
-
-            slot->key = key;
-            slot->value = value;
-            slot->used = true;
-            slot->tomb = false;
-            ++ht->count;
-            return (NAME)(slot - ht->slots);
-        }
-
-        if (slot->tomb && first_tomb == 0u)
-        {
-            first_tomb = idx;
-        }
-
-        idx = (idx == ht->capacity - 1u) ? 1u : idx + 1u;
-    }
-
-    if (first_tomb != 0u)
-    {
-        hash_t *slot = &ht->slots[first_tomb];
-        slot->key = key;
-        slot->value = value;
-        slot->used = true;
-        slot->tomb = false;
-        ++ht->count;
-        return (NAME)first_tomb;
-    }
-
-    return 0;
+    return cap;
 }
 
 
-/* Rehash into a new allocation. Keys and values are moved, not duplicated. */
-PRIVATE bool ht_resize(hash_table_t* ht)
+/* Rebuild the index at new_cap from the live entries (drops all tombstones).
+ * Entry numbers, and therefore NAMEs, are not affected. */
+PRIVATE bool index_rebuild(hash_table_t* ht, size_t new_cap)
 {
-    if (!ht || !ht->slots || ht->capacity >= MAX_CAPACITY)
-    {
-        return false;
-    }
+    uint16_t* idx = calloc(new_cap, sizeof(*idx));
+    if (!idx) { return false; }
 
-    size_t new_capacity = ht->capacity * 2u;
-    if (new_capacity > MAX_CAPACITY)
-    {
-        new_capacity = MAX_CAPACITY;
-    }
-    if (new_capacity <= ht->capacity || new_capacity < 2u)
-    {
-        return false;
-    }
+    const size_t mask = new_cap - 1u;
 
-    hash_t *new_slots = calloc(new_capacity, sizeof(*new_slots));
-    if (!new_slots)
+    for (size_t id = 1u; id <= ht->high; ++id)
     {
-        return false;
-    }
+        const entry_t* e = &ht->entries[id];
 
-    hash_table_t new_ht = {
-        .capacity = new_capacity,
-        .count = 0u,
-        .slots = new_slots
-    };
-
-    for (size_t i = 1u; i < ht->capacity; ++i)
-    {
-        hash_t *old = &ht->slots[i];
-        if (old->used && !old->tomb && old->key)
+        if (e->key)
         {
-            if (ht_insert_owned(&new_ht, old->key, old->value) == 0)
-            {
-                /* Should not happen with a larger table; preserve old table. */
-                free(new_slots);
-                return false;
-            }
+            size_t i = e->hash & mask;
+            while (idx[i] != IDX_EMPTY) { i = (i + 1u) & mask; }
+            idx[i] = (uint16_t)id;
         }
     }
 
-    /* The key pointers now belong to new_slots. Do not free the strings. */
-    free(ht->slots);
-    ht->slots = new_slots;
-    ht->capacity = new_capacity;
-    ht->count = new_ht.count;
+    free(ht->index);
+    ht->index      = idx;
+    ht->index_cap  = new_cap;
+    ht->index_used = ht->count;
     return true;
 }
 
 
-PRIVATE NAME ht_insert(hash_table_t* ht, const char* key)
+/* Make sure one more index slot can be used.  Returns false only if there is no room. */
+PRIVATE bool index_make_room(hash_table_t* ht)
 {
-    if (!ht || !ht->slots || !key || ht->capacity < 2u)
+    if ((ht->index_used + 1u) * 4u <= ht->index_cap * 3u) { return true; }
+
+    if (index_rebuild(ht, index_size_for(ht->count + 1u))) { return true; }
+
+    return ht->index_used + 1u < ht->index_cap;     // rebuild failed (OOM): usable while a free slot remains
+}
+
+
+/* Get an unused entry number (1..MAX_NAME), growing entries[] if needed. 0 = full / OOM. */
+PRIVATE uint16_t entry_alloc(hash_table_t* ht)
+{
+    if (ht->free_head)
     {
-        return 0;
+        uint16_t id = ht->free_head;
+        ht->free_head = ht->entries[id].next_free;
+        return id;
     }
 
-    /* Grow before the insertion would exceed a 75% active-entry load. */
-    if ((ht->count + 1u) * LOAD_DENOMINATOR >
-        (ht->capacity - 1u) * LOAD_NUMERATOR)
+    if (ht->high >= MAX_NAME) { return 0; }
+
+    if (ht->high + 1u >= ht->entry_cap)             // need slot number high+1
     {
-        (void)ht_resize(ht); /* If growth fails, insertion may still succeed. */
+        size_t new_cap = ht->entry_cap * 2u;
+        if (new_cap > MAX_NAME + 1u) { new_cap = MAX_NAME + 1u; }
+
+        entry_t* ne = realloc(ht->entries, new_cap * sizeof(*ne));
+        if (!ne) { return 0; }
+
+        memset(ne + ht->entry_cap, 0, (new_cap - ht->entry_cap) * sizeof(*ne));
+        ht->entries   = ne;
+        ht->entry_cap = new_cap;
     }
 
-    char *owned_key = malloc(strlen(key) + 1u);
-    if (!owned_key)
-    {
-        return 0;
-    }
-    strcpy(owned_key, key);
+    return (uint16_t)(++ht->high);
+}
 
-    NAME result = ht_insert_owned(ht, owned_key, NULL);
-    if (result == 0)
-    {
-        /* No slot available, even after a possible resize. */
-        if (ht_resize(ht))
-        {
-            result = ht_insert_owned(ht, owned_key, NULL);
-        }
-    }
 
-    if (result == 0)
-    {
-        free(owned_key);
-    }
-    return result;
+PRIVATE void entry_release(hash_table_t* ht, uint16_t id)
+{
+    entry_t* e = &ht->entries[id];
+
+    e->key       = NULL;
+    e->value     = NULL;
+    e->next_free = ht->free_head;
+    ht->free_head = id;
+}
+
+
+/* Insert a key known to be absent. */
+PRIVATE NAME insert_new(hash_table_t* ht, const char* key, uint32_t h)
+{
+    if (ht->count >= MAX_NAME) { return 0; }
+    if (!index_make_room(ht))  { return 0; }
+
+    size_t len = strlen(key) + 1u;
+    char* owned = malloc(len);
+    if (!owned) { return 0; }
+    memcpy(owned, key, len);
+
+    uint16_t id = entry_alloc(ht);
+    if (!id) { free(owned); return 0; }
+
+    entry_t* e = &ht->entries[id];
+    e->key   = owned;
+    e->value = NULL;
+    e->hash  = h;
+
+    const size_t mask = ht->index_cap - 1u;
+    size_t i = h & mask;
+
+    while (ht->index[i] != IDX_EMPTY && ht->index[i] != IDX_TOMB) { i = (i + 1u) & mask; }
+
+    if (ht->index[i] == IDX_EMPTY) { ++ht->index_used; }    // reusing a tombstone doesn't add load
+
+    ht->index[i] = id;
+    ++ht->count;
+    return (NAME)id;
+}
+
+
+PRIVATE bool valid_name(const hash_table_t* ht, NAME name)
+{
+    return ht && name > 0 && (size_t)name <= ht->high && ht->entries[name].key != NULL;
 }
 
 
 PUBLIC hash_table_t* Hash__Initialize(NAME num_names)
 {
-    size_t capacity = (num_names < (NAME)MIN_NAMES)
-                    ? MIN_NAMES : (size_t)num_names;
+    size_t n = (num_names < (NAME)MIN_NAMES) ? MIN_NAMES : (size_t)num_names;
+    if (n > MAX_NAME) { n = MAX_NAME; }
 
-    if (capacity > MAX_CAPACITY)
-    {
-        capacity = MAX_CAPACITY;
-    }
-    if (capacity < 2u)
-    {
-        return NULL;
-    }
+    hash_table_t* ht = calloc(1u, sizeof(*ht));
+    if (!ht) { return NULL; }
 
-    hash_table_t *ht = calloc(1u, sizeof(*ht));
-    if (!ht)
-    {
-        return NULL;
-    }
+    ht->entry_cap = n + 1u;
+    ht->entries   = calloc(ht->entry_cap, sizeof(*ht->entries));
+    ht->index_cap = index_size_for(n);
+    ht->index     = calloc(ht->index_cap, sizeof(*ht->index));
 
-    ht->slots = calloc(capacity, sizeof(*ht->slots));
-    if (!ht->slots)
+    if (!ht->entries || !ht->index)
     {
+        free(ht->entries);
+        free(ht->index);
         free(ht);
         return NULL;
     }
 
-    ht->capacity = capacity;
-    ht->count = 0u;
+    HASH_LOCK_INIT(&ht->lock);
+
     return ht;
 }
 
 
 PUBLIC void Hash__Terminate(hash_table_t* ht)
 {
-    if (!ht)
+    if (!ht) { return; }
+
+    HASH_LOCK_DEINIT(&ht->lock);        // caller guarantees no concurrent use
+
+    if (ht->entries)
     {
-        return;
+        for (size_t id = 1u; id <= ht->high; ++id) { free(ht->entries[id].key); }
+        free(ht->entries);
     }
 
-    if (ht->slots)
-    {
-        for (size_t i = 1u; i < ht->capacity; ++i)
-        {
-            if (ht->slots[i].used && !ht->slots[i].tomb)
-            {
-                free(ht->slots[i].key);
-            }
-        }
-        free(ht->slots);
-    }
+    free(ht->index);
     free(ht);
+}
+
+
+PRIVATE NAME lookup_unlocked(hash_table_t* ht, const char* key, bool update)
+{
+    const uint32_t h    = hash_str(key);
+    const size_t   mask = ht->index_cap - 1u;
+    size_t i = h & mask;
+
+    for (size_t probed = 0; probed < ht->index_cap; ++probed)
+    {
+        uint16_t v = ht->index[i];
+
+        if (v == IDX_EMPTY) { break; }
+
+        if (v != IDX_TOMB)
+        {
+            const entry_t* e = &ht->entries[v];
+
+            if (e->hash == h && strcmp(e->key, key) == 0) { return (NAME)v; }
+        }
+
+        i = (i + 1u) & mask;
+    }
+
+    return update ? insert_new(ht, key, h) : 0;
 }
 
 
 PUBLIC NAME Hash__Lookup(hash_table_t* ht, const char* key, bool update)
 {
-    if (!ht || !ht->slots || !key || ht->capacity < 2u)
+    if (!ht || !key) { return 0; }
+
+    HASH_LOCK_ENTER(&ht->lock);
+    NAME name = lookup_unlocked(ht, key, update);
+    HASH_LOCK_EXIT(&ht->lock);
+
+    return name;
+}
+
+
+/* Returns the key string to free (after unlocking), or NULL if nothing was removed. */
+PRIVATE char* remove_unlocked(hash_table_t* ht, NAME name)
+{
+    if (!valid_name(ht, name)) { return NULL; }
+
+    entry_t*     e    = &ht->entries[name];
+    const size_t mask = ht->index_cap - 1u;
+    size_t i = e->hash & mask;
+
+    size_t probed = 0;
+    while (probed < ht->index_cap && ht->index[i] != (uint16_t)name)
     {
-        return 0;
+        if (ht->index[i] == IDX_EMPTY) { return NULL; }     // inconsistent table: leave it alone
+        i = (i + 1u) & mask;
+        ++probed;
+    }
+    if (probed >= ht->index_cap) { return NULL; }
+
+    if (ht->index[(i + 1u) & mask] == IDX_EMPTY)            // end of a probe chain: no tombstone needed
+    {
+        ht->index[i] = IDX_EMPTY;
+        --ht->index_used;
+    }
+    else
+    {
+        ht->index[i] = IDX_TOMB;
     }
 
-    const size_t usable = ht->capacity - 1u;
-    size_t idx = 1u + hash_str(key) % usable;
-    size_t first_tomb = 0u;
-
-    for (size_t probed = 0; probed < usable; ++probed)
-    {
-        hash_t *slot = &ht->slots[idx];
-
-        if (!slot->used)
-        {
-            return update ? ht_insert(ht, key) : 0;
-        }
-
-        if (slot->tomb)
-        {
-            if (first_tomb == 0u)
-            {
-                first_tomb = idx;
-            }
-        }
-        else if (slot->key && strcmp(slot->key, key) == 0)
-        {
-            return (NAME)idx;
-        }
-
-        idx = (idx == ht->capacity - 1u) ? 1u : idx + 1u;
-    }
-
-    /* A full probe means the table contains no empty slot; tombstones may remain. */
-    if (update)
-    {
-        if (first_tomb != 0u)
-        {
-            char *owned_key = malloc(strlen(key) + 1u);
-            if (!owned_key)
-            {
-                return 0;
-            }
-            strcpy(owned_key, key);
-
-            hash_t *slot = &ht->slots[first_tomb];
-            slot->key = owned_key;
-            slot->value = NULL;
-            slot->used = true;
-            slot->tomb = false;
-            ++ht->count;
-            return (NAME)first_tomb;
-        }
-        return ht_insert(ht, key);
-    }
-
-    return 0;
+    char* key = e->key;
+    entry_release(ht, (uint16_t)name);
+    --ht->count;
+    return key;
 }
 
 
 PUBLIC void Hash__Remove(hash_table_t* ht, NAME name)
 {
-    if (!ht || !ht->slots || name <= 0 || (size_t)name >= ht->capacity)
-    {
-        return;
-    }
+    if (!ht) { return; }
 
-    hash_t *slot = &ht->slots[name];
-    if (!slot->used || slot->tomb)
-    {
-        return;
-    }
+    HASH_LOCK_ENTER(&ht->lock);
+    char* key = remove_unlocked(ht, name);
+    HASH_LOCK_EXIT(&ht->lock);
 
-    free(slot->key);
-    slot->key = NULL;
-    slot->value = NULL;
-    slot->tomb = true;
-    /* Keep used=true so lookups continue through the deleted slot. */
-    slot->used = true;
-    if (ht->count > 0u)
-    {
-        --ht->count;
-    }
+    free(key);                                              // outside the lock
 }
 
 
 PUBLIC void* Hash__Set_Value(hash_table_t* ht, NAME name, void* ptr)
 {
-    if (!ht || !ht->slots || name <= 0 || (size_t)name >= ht->capacity)
-    {
-        return NULL;
-    }
+    if (!ht) { return NULL; }
 
-    hash_t *slot = &ht->slots[name];
-    if (!slot->used || slot->tomb)
-    {
-        return NULL;
-    }
+    void* old = NULL;
 
-    void *old = slot->value;
-    slot->value = ptr;
+    HASH_LOCK_ENTER(&ht->lock);
+    if (valid_name(ht, name))
+    {
+        old = ht->entries[name].value;
+        ht->entries[name].value = ptr;
+    }
+    HASH_LOCK_EXIT(&ht->lock);
+
     return old;
 }
 
 
 PUBLIC void* Hash__Get_Value(hash_table_t* ht, NAME name)
 {
-    if (!ht || !ht->slots || name <= 0 || (size_t)name >= ht->capacity)
-    {
-        return NULL;
-    }
+    if (!ht) { return NULL; }
 
-    hash_t *slot = &ht->slots[name];
-    return (!slot->used || slot->tomb) ? NULL : slot->value;
+    void* value = NULL;
+
+    HASH_LOCK_ENTER(&ht->lock);
+    if (valid_name(ht, name)) { value = ht->entries[name].value; }
+    HASH_LOCK_EXIT(&ht->lock);
+
+    return value;
 }
 
 

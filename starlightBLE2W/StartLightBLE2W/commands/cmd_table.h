@@ -19,6 +19,7 @@ typedef enum
     CMD_CODE_PRINT,       // Print values.
     CMD_CODE_RETURN,      // Return result.
     CMD_CODE_SRVS,        // Setup Att services.
+    CMD_CODE_TEST,        // Run a test  (expected) (expression) return True if match.
     CMD_CODE_WATCH,       // Set or clear watch on vars.
 
 } ALT_CMD_CODE;

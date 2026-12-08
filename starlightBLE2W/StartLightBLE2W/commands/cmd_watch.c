@@ -4,6 +4,7 @@
 #include "cmd_watch.h"
 
 #include "error.h"
+#include "shell.h"
 #include "variables.h"
 
 
@@ -40,12 +41,16 @@ PUBLIC const atom_t* do_watch_command(context_t* context, const command_t* cmd, 
 
                     if (do_watch)
                     {
-                        var->flags |= VAR_FLAG_WATCHED;
+//                        var->flags |= VAR_FLAG_WATCHED;
+                        Var_Watch(var, Shell_Current_Slot, true);
+                        DBG(0, DEBUG_VARIABLE, "WATCH ENABLED: %s flags=0x%08x\n", var->name, var->flags);
                         return Result_Printf(context, "Watching %s", var->name);
                     }
                     else
                     {
-                        var->flags &= ~VAR_FLAG_WATCHED;
+//                        var->flags &= ~VAR_FLAG_WATCHED;
+                        Var_Watch(var, Shell_Current_Slot, false);
+                        DBG(0, DEBUG_VARIABLE, "WATCH DISABLED: %s flags=0x%08x\n", var->name, var->flags);
                         return Result_Printf(context, "Unwatching %s", var->name);
                     }
                 }

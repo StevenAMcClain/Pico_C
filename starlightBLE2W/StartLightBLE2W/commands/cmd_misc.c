@@ -4,6 +4,7 @@
 #include "command.h"
 
 #include <inttypes.h>
+#include <malloc.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -20,6 +21,7 @@
 
 #include "cmd_table.h"
 #include "cmd_list.h"
+#include "stack_monitor.h"
 
 
 PUBLIC CMD_COOKED_PROTO(do_check_command);
@@ -63,12 +65,27 @@ PUBLIC CMD_RAW_PROTO(do_parms_command);
 // }
 
 
+extern char __StackLimit, __bss_end__;
+
+uint32_t heap_total(void) { return &__StackLimit - &__bss_end__; }
+uint32_t heap_free(void)  { return heap_total() - mallinfo().uordblks; }
+
+
 PUBLIC const atom_t* do_check_command(context_t* context, const command_t* cmd, size_t argc, const atom_t* argv)
 {
     UNUSED(context);
     UNUSED(cmd);
     UNUSED(argc);
     UNUSED(argv);
+
+    Stack_Monitor_Report("core0", 0);
+    Stack_Monitor_Report("core1", 1);
+
+    uint32_t ht = heap_total();
+    uint32_t hf = heap_free(); 
+
+    printf("Heap total %ld, Heap free %ld, Used %ld\n\n", ht, hf, ht - hf);
+
 //     if (  (num_params >= 2)
 //        && (params[0].type == PARM_TYPE_BYTE || params[0].type == PARM_TYPE_UINT)
 //        && (params[1].type == PARM_TYPE_BYTE || params[1].type == PARM_TYPE_UINT) )

@@ -1,23 +1,23 @@
 {
     "version": "2.0.0",
     "tasks": [
-        {
-            "label": "Generate Build Info",
-            "type": "process",
-            "command": "python",
-            "args": [
-                "${workspaceFolder}/tools/bump_sw_rev.py",
-                "services/dev_info_service.c"
-            ],
-            "problemMatcher": []
-        },
+        // {
+        //     "label": "Generate Build Info",
+        //     "type": "process",
+        //     "command": "python",
+        //     "args": [
+        //         "${workspaceFolder}/tools/bump_sw_rev.py",
+        //         "services/dev_info_service.c"
+        //     ],
+        //     "problemMatcher": []
+        // },
         {
             "label": "Compile Project",
             "type": "process",
-            "dependsOn": [
-                "Generate Build Info"
-            ],
-            "dependsOrder": "sequence",
+            // "dependsOn": [
+            //     "Generate Build Info"
+            // ],
+            // "dependsOrder": "sequence",
             "isBuildCommand": true,
             "command": "${userHome}/.pico-sdk/ninja/v1.13.2/ninja",
             "args": [

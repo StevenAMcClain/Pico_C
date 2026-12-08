@@ -26,11 +26,6 @@ typedef enum var_flags
 {
     VAR_FLAG_NONE = 0,
 
-    // Retired: watching is now per connection (see watch_mask). Nothing in variables.c
-    // tests it. Delete it once the watch command uses Var_Watch(), so the compiler
-    // finds any code still setting it.
-    VAR_FLAG_WATCHED = 1 << 0,
-
 } var_flags_t;
 
 

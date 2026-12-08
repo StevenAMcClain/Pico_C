@@ -5,13 +5,15 @@
 
 #include <stdio.h>
 #include <string.h>
+
 #include <ble/att_server.h>
 #include <ble/att_db_util.h>
+#include <hardware/sync.h>
 
 #include "conn.h"
 #include "notifier.h"
 #include "shell.h"
-#include "spsc_queue.h"
+#include "spsc_queue.h"             // Lock-free single-producer/single-consumer queue between cores.
 
 
 // -----------------------------------------------------------------------------
@@ -57,20 +59,32 @@ PRIVATE uint16_t nus_len(const char* b, uint16_t n)
 
 
 // Reply to one connection's TX stream. Dropped if that client hasn't enabled notifications.
+PRIVATE void post_tx(int slot, const char* buffer, uint16_t size, bool wait)
+{
+    DBG(0, DEBUG_BLESERVICE, "TX slot=%d cccd=0x%04x len=%u\n", slot, (slot >= 0 && slot < MAX_CONNECTIONS) ? tx_cccd[slot] : 0xFFFF, size);
+
+    if (slot < 0 || slot >= MAX_CONNECTIONS) { return; }
+    if (!(tx_cccd[slot] & CCCD_NOTIFY)) { return; }
+
+    if (wait) { Notifier_Post_buffer_wait(slot, nus_tx_value_handle, buffer, size, NOTIFIER_WAIT_MS); }
+    else      { Notifier_Post_buffer(slot, nus_tx_value_handle, buffer, size); }
+}
+
+
 PUBLIC void Post_Output_To(int slot, const char* buffer, uint16_t size)
 {
     size = nus_len(buffer, size);
 
-    if (!buffer || !size || slot < 0 || slot >= MAX_CONNECTIONS) { return; }
-    if (!(tx_cccd[slot] & CCCD_NOTIFY)) { return; }
+    if (!buffer || !size) { return; }
 
-    Notifier_Post_buffer(slot, nus_tx_value_handle, buffer, size);
+    post_tx(slot, buffer, size, true);
 }
 
 
-// Reply to whoever is running the current command; with no current command
-// (e.g. an error raised from a callback), send to every subscribed client.
-PUBLIC void Post_Output(const char* buffer, uint16_t size)
+// Reply to whoever is running the current command. Only core 1 runs commands, so only core 1
+// may use Shell_Current_Slot. A message from core 0 (a callback, not a command) has no
+// session to answer: it goes to every client subscribed to TX.
+PRIVATE void post_output(const char* buffer, uint16_t size, bool wait)
 {
     size = nus_len(buffer, size);
 
@@ -78,16 +92,19 @@ PUBLIC void Post_Output(const char* buffer, uint16_t size)
 
     DBG(0, DEBUG_RESULTS, ">: '%.*s'\n", size, buffer);
 
-    int slot = Shell_Current_Slot;
+    int slot = (get_core_num() == 1) ? Shell_Current_Slot : CONN_NONE;
 
-    if (slot != CONN_NONE) { Post_Output_To(slot, buffer, size); return; }
+    if (slot != CONN_NONE) { post_tx(slot, buffer, size, wait); return; }
 
-    for (int i = 0; i < MAX_CONNECTIONS; ++i) { Post_Output_To(i, buffer, size); }
+    for (int i = 0; i < MAX_CONNECTIONS; ++i) { post_tx(i, buffer, size, wait); }
 }
+
+PUBLIC void Post_Output(const char* buffer, uint16_t size)        { post_output(buffer, size, true); }
+PUBLIC void Post_Output_Nowait(const char* buffer, uint16_t size) { post_output(buffer, size, false); }
 
 
 // Event stream: every client that enabled the event characteristic.
-PUBLIC void Post_Event(const char* buffer, uint16_t size)
+PRIVATE void post_event(const char* buffer, uint16_t size, bool wait)
 {
     size = nus_len(buffer, size);
 
@@ -97,8 +114,28 @@ PUBLIC void Post_Event(const char* buffer, uint16_t size)
 
     for (int i = 0; i < MAX_CONNECTIONS; ++i)
     {
-        if (event_cccd[i] & CCCD_NOTIFY) { Notifier_Post_buffer(i, nus_event_stream_handle, buffer, size); }
+        if (!(event_cccd[i] & CCCD_NOTIFY)) { continue; }
+
+        if (wait) { Notifier_Post_buffer_wait(i, nus_event_stream_handle, buffer, size, NOTIFIER_WAIT_MS); }
+        else      { Notifier_Post_buffer(i, nus_event_stream_handle, buffer, size); }
     }
+}
+
+PUBLIC void Post_Event(const char* buffer, uint16_t size)        { post_event(buffer, size, true); }
+PUBLIC void Post_Event_Nowait(const char* buffer, uint16_t size) { post_event(buffer, size, false); }
+
+// Send to one client's event characteristic. Dropped if that client hasn't enabled event
+// notifications. Waits for queue space (up to NOTIFIER_WAIT_MS) when called from core 1, so
+// a message of any size is delivered; on core 0 it never waits. size 0 means a
+// NUL-terminated string.
+PUBLIC void Post_Event_To(int slot, const char* buffer, uint16_t size)
+{
+    size = nus_len(buffer, size);
+
+    if (!buffer || !size || slot < 0 || slot >= MAX_CONNECTIONS) { return; }
+    if (!(event_cccd[slot] & CCCD_NOTIFY)) { return; }          // Not subscribed: drop.
+
+    Notifier_Post_buffer_wait(slot, nus_event_stream_handle, buffer, size, NOTIFIER_WAIT_MS);
 }
 
 
@@ -138,11 +175,10 @@ PUBLIC bool nus_service_handle_match(uint16_t handle)
 // ATT callbacks (core 0)
 // -----------------------------------------------------------------------------
 
-// BTstack may call with buffer == NULL to ask for the length; always 2 for a CCCD.
+// CCCDs are 2 bytes. BTstack calls with buffer == NULL to ask for the full attribute
+// length (always 2). Otherwise it asks for the bytes starting at 'offset' (long reads).
 PUBLIC uint16_t nus_service_read(int slot, handle_t handle, uint16_t offset, uint8_t* buffer, uint16_t buffer_size)
 {
-    UNUSED(offset);
-
     uint16_t value = 0;
 
     if (slot >= 0 && slot < MAX_CONNECTIONS)
@@ -150,34 +186,61 @@ PUBLIC uint16_t nus_service_read(int slot, handle_t handle, uint16_t offset, uin
         value = (handle == nus_event_stream_handle + 1) ? event_cccd[slot] : tx_cccd[slot];
     }
 
-    if (buffer && buffer_size >= 2) { little_endian_store_16(buffer, 0, value); }
+    if (!buffer) { return 2; }                       // Length query: whole attribute.
 
-    return 2;
+    if (offset >= 2) { return 0; }                   // Nothing left past the end.
+
+    uint8_t cccd[2];
+    little_endian_store_16(cccd, 0, value);
+
+    uint16_t remaining = 2 - offset;
+    uint16_t count     = (remaining < buffer_size) ? remaining : buffer_size;
+
+    memcpy(buffer, cccd + offset, count);
+
+    return count;
 }
 
 
 PUBLIC int nus_service_write(int slot, handle_t handle, uint16_t transaction_mode, uint16_t offset, uint8_t* buffer, uint16_t buffer_size)
 {
-    UNUSED(transaction_mode);
-    UNUSED(offset);
-
     if (slot < 0 || slot >= MAX_CONNECTIONS) { return ATT_ERROR_UNLIKELY_ERROR; }
 
     if (handle == nus_rx_value_handle)
     {
+        // Only plain writes (Write Request / Write Command). A long write arrives as
+        // prepare/validate/execute passes with offsets; accepting those would deliver the
+        // data twice or in pieces. Rejecting the prepare tells the client it isn't supported,
+        // so it has to stay within MTU - 3 (NUS_MAX_LEN).
+        if (transaction_mode != ATT_TRANSACTION_MODE_NONE) { return ATT_ERROR_REQUEST_NOT_SUPPORTED; }
+
+        if (offset != 0) { return ATT_ERROR_INVALID_OFFSET; }
+
         DBG(0, DEBUG_BLESERVICE, "RX slot %d (%u bytes): %.*s\n", slot, buffer_size, buffer_size, buffer);
+
+        // ble_rx() returns false if any part was dropped (core 1 not keeping up). Write
+        // Without Response can't report it, and spsc_rx_dropped() counts it, so ignore it here.
         ble_rx(slot, (char*)buffer, buffer_size);
+
         return ATT_ERROR_SUCCESS;
     }
 
     if (handle == nus_tx_value_handle + 1 || handle == nus_event_stream_handle + 1)
     {
-        if (buffer_size < 1) { return ATT_ERROR_INVALID_ATTRIBUTE_VALUE_LENGTH; }
+        // The CCCD is 2 bytes and can't be written in pieces.
+        if (transaction_mode != ATT_TRANSACTION_MODE_NONE) { return ATT_ERROR_REQUEST_NOT_SUPPORTED; }
+        if (offset != 0)                                   { return ATT_ERROR_INVALID_OFFSET; }
+        if (buffer_size < 1 || buffer_size > 2)            { return ATT_ERROR_INVALID_ATTRIBUTE_VALUE_LENGTH; }
 
         // Little-endian; accept a 1-byte write (high byte 0) because some stacks send it.
         uint16_t v = buffer[0] | (buffer_size >= 2 ? (uint16_t)(buffer[1] << 8) : 0);
 
+        // These characteristics are Notify only: indications (bit 1) and reserved bits are invalid.
+        if (v & ~CCCD_NOTIFY) { return ATT_ERROR_VALUE_NOT_ALLOWED; }
+
         if (handle == nus_tx_value_handle + 1) { tx_cccd[slot] = v; } else { event_cccd[slot] = v; }
+
+        DBG(0, DEBUG_BLESERVICE, "CCCD write slot %d handle 0x%04x v=0x%04x (tx handle 0x%04x)\n", slot, handle, v, nus_tx_value_handle);
 
         return ATT_ERROR_SUCCESS;
     }
@@ -187,14 +250,16 @@ PUBLIC int nus_service_write(int slot, handle_t handle, uint16_t transaction_mod
 }
 
 
-PUBLIC void Post_Event_To(int slot, const char* buffer, uint16_t size)
+// True if the client in 'slot' has enabled notifications on the characteristic with this
+// value handle. Any core.
+PUBLIC bool nus_service_notify_enabled(int slot, uint16_t value_handle)
 {
-    size = nus_len(buffer, size);
+    if (slot < 0 || slot >= MAX_CONNECTIONS) { return false; }
 
-    if (!buffer || !size || slot < 0 || slot >= MAX_CONNECTIONS) { return; }
-    if (!(event_cccd[slot] & CCCD_NOTIFY)) { return; }          // Not subscribed: drop.
+    if (value_handle == nus_tx_value_handle)           { return (tx_cccd[slot]    & CCCD_NOTIFY) != 0; }
+    if (value_handle == nus_event_stream_handle)       { return (event_cccd[slot] & CCCD_NOTIFY) != 0; }
 
-    Notifier_Post_buffer(slot, nus_event_stream_handle, buffer, size);
+    return true;                                       // Not one of ours: don't block it.
 }
 
 

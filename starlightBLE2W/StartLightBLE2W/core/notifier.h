@@ -5,6 +5,16 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+// Wait budget for a producer on core 1 when a slot's queue is full (the client or link is slow).
+#define NOTIFIER_WAIT_MS 250
+
+// Core 1 only (falls back to Notifier_Post_buffer() on core 0). Like Notifier_Post_buffer(),
+// but a message of any size is accepted: when the slot's queue is full it waits for core 0
+// to drain it, up to timeout_ms. Returns false if the client disconnected or the wait timed
+// out; in that case part of the message may already have been sent.
+extern bool Notifier_Post_buffer_wait(int slot, uint16_t attr_handle, const char* buffer,
+                                      uint16_t buffer_size, uint32_t timeout_ms);
+
 // Per-connection notification queues. 'slot' is a connection slot from conn.h
 // (0 .. MAX_CONNECTIONS-1); 'attr_handle' is the ATT characteristic value handle.
 

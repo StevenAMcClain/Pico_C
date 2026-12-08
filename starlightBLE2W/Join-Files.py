@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Join all .c and .h files in a selected directory into one text file.
+Join all .c, .h, and .py files in a selected directory into one text file.
 
 Output file:
     <directory-name>-out.txt
@@ -12,6 +12,20 @@ Example:
 
 from pathlib import Path
 from tkinter import Tk, filedialog
+
+# Directories to ignore anywhere in the tree
+EXCLUDED_DIRS = {
+    "updatedfiles",
+    "__pycache__",
+    ".venv",
+    ".idea",
+    ".old-scrap",
+    "pico-sdk",
+    ".vscode"
+    "build"
+    "docs"
+    "tools"
+}
 
 
 def select_directory():
@@ -25,6 +39,22 @@ def select_directory():
     return Path(folder) if folder else None
 
 
+def is_excluded(path: Path) -> bool:
+    """Return True if any directory in the path is excluded."""
+    return any(part in EXCLUDED_DIRS for part in path.parts)
+
+
+def find_source_files(source_dir: Path):
+    files = []
+
+    for pattern in ("*.py", "*.c", "*.h"):
+        for file_path in source_dir.rglob(pattern):
+            if not is_excluded(file_path.relative_to(source_dir)):
+                files.append(file_path)
+
+    return sorted(files)
+
+
 def main():
     source_dir = select_directory()
 
@@ -34,17 +64,14 @@ def main():
 
     output_file = source_dir / f"{source_dir.name}-out.txt"
 
-    # Find all .c and .h files recursively
-    files = sorted(
-        list(source_dir.rglob("*.c")) +
-        list(source_dir.rglob("*.h"))
-    )
+    # Find all source files recursively, excluding specific directories
+    files = find_source_files(source_dir)
 
     # Prevent output file from being included if re-run
     files = [f for f in files if f.resolve() != output_file.resolve()]
 
     if not files:
-        print("No .c or .h files found.")
+        print("No source files found.")
         return
 
     with open(output_file, "w", encoding="utf-8", errors="ignore") as out:

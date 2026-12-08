@@ -7,7 +7,7 @@
 // BTstack features that can be enabled
 #ifdef ENABLE_BLE
 #define ENABLE_LE_PERIPHERAL
-#define ENABLE_LE_CENTRAL
+//#define ENABLE_LE_CENTRAL
 #define ENABLE_ATT_SERVER
 #define ENABLE_GATT_SERVER
 #define ENABLE_L2CAP_LE_CREDIT_BASED_FLOW_CONTROL_MODE
@@ -17,15 +17,20 @@
 #define ENABLE_PRINTF_TO_LOG
 #define ENABLE_PRINTF_HEXDUMP
 
-// #define ENABLE_LOG_INFO
-// #define ENABLE_LOG_ERROR
-// #define ENABLE_LOG_DEBUG
-// #define ENABLE_LOG_PACKET
-// #define ENABLE_LOG_ATT
-// #define ENABLE_LOG_L2CAP
-// #define ENABLE_LOG_HCI
-// #define ENABLE_SCO_OVER_HCI
-// #define WANT_HCI_DUMP 1
+// BTStack defines.
+#define ENABLE_LOG_ERROR 1
+
+#ifdef COMMENT
+#define ENABLE_LOG_INFO  1
+#define ENABLE_LOG_ERROR 1
+#define ENABLE_LOG_DEBUG 1
+#define ENABLE_LOG_PACKET 1
+#define ENABLE_LOG_ATT 1
+#define ENABLE_LOG_L2CAP 1
+#define ENABLE_LOG_HCI 1
+#define ENABLE_SCO_OVER_HCI 1
+#define WANT_HCI_DUMP 1
+#endif // COMMENT
 
 #define ENABLE_LE_DATA_LENGTH_EXTENSION 1
 
@@ -39,12 +44,12 @@
 // #define MAX_NR_BNEP_CHANNELS 1
 // #define MAX_NR_BNEP_SERVICES 1
 // #define MAX_NR_BTSTACK_LINK_KEY_DB_MEMORY_ENTRIES  2
-#define MAX_NR_GATT_CLIENTS 1
+#define MAX_NR_GATT_CLIENTS 4
 #define MAX_NR_HCI_CONNECTIONS 4
 // #define MAX_NR_HID_HOST_CONNECTIONS 1
 // #define MAX_NR_HIDS_CLIENTS 1
 // #define MAX_NR_HFP_CONNECTIONS 1
-#define MAX_NR_L2CAP_CHANNELS  4
+#define MAX_NR_L2CAP_CHANNELS  8
 #define MAX_NR_L2CAP_SERVICES  3
 // #define MAX_NR_RFCOMM_CHANNELS 1
 // #define MAX_NR_RFCOMM_MULTIPLEXERS 1
@@ -55,13 +60,13 @@
 #define MAX_NR_LE_DEVICE_DB_ENTRIES 16
 
 // Limit number of ACL/SCO Buffer to use by stack to avoid cyw43 shared bus overrun
-#define MAX_NR_CONTROLLER_ACL_BUFFERS 3
+#define MAX_NR_CONTROLLER_ACL_BUFFERS 8
 #define MAX_NR_CONTROLLER_SCO_PACKETS 3
 
 // Enable and configure HCI Controller to Host Flow Control to avoid cyw43 shared bus overrun
 #define ENABLE_HCI_CONTROLLER_TO_HOST_FLOW_CONTROL
 #define HCI_HOST_ACL_PACKET_LEN 1024
-#define HCI_HOST_ACL_PACKET_NUM 3
+#define HCI_HOST_ACL_PACKET_NUM 8
 #define HCI_HOST_SCO_PACKET_LEN 120
 #define HCI_HOST_SCO_PACKET_NUM 3
 

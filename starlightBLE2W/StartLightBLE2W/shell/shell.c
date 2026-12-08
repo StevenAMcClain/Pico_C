@@ -16,7 +16,8 @@
 #include "evaluator.h"
 #include "lexer.h"
 #include "print.h"
-#include "spsc_queue.h"
+#include "spsc_queue.h"             // Lock-free single-producer/single-consumer queue between cores.
+#include "stack_monitor.h"
 #include "variables.h"
 #include "var_list.h"
 #include "watcher.h"
@@ -72,14 +73,12 @@ PRIVATE void post_results(context_t* context, const atom_t* result)
 
     size_t used = (size_t)((uint8_t*)Balloc_Next(context->heap) - (uint8_t*)Balloc_Base(context->heap));
 
-    BUFF_WRITER_WRITE(&msgp, &len, "[%u]\n\n", (unsigned)used);
+    DBG(0, DEBUG_RESULTS, ": \"%s\"\n[%u]\n", msg, (unsigned)used);
 
-    #ifdef USE_DEBUG
-        if ((DEBUG_RESULTS & Debug_Mask) == DEBUG_RESULTS)
-        {
-            printf("Result: \"%s\"\n[%u]\n", msg, (unsigned)used);
-        }
-    #endif
+    if ((DEBUG_RESULTS & Debug_Mask) == DEBUG_RESULTS)
+    {
+        BUFF_WRITER_WRITE(&msgp, &len, "[%u]\n", (unsigned)used);
+    }
 
     if (*msg) { Post_Output(msg, 0); }
 
@@ -99,7 +98,7 @@ PRIVATE void lexer_process(context_t* context, atom_t* first)
 
         Atom_Promote_List(atom);          // First atom is at base of heap.
 
-        D(LEXER_DEBUG_DUMP, Lexer_Dump(lexer));
+        D(DEBUG_LEXER_DUMP, Lexer_Dump(lexer));
 
         atom_t *list = Expr_List_Build(context, atom);
 
@@ -232,6 +231,7 @@ PUBLIC void Shell_Core(void)
 //
 // Shell main loop entry point.  This runs on core1 and never returns.
 {
+    Core1_Setup_Stack_Monitor();
     Var_Initialize();
 
     shell_initialize();

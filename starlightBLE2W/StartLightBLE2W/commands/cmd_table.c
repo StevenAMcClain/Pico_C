@@ -30,7 +30,7 @@ PUBLIC CMD_COOKED_PROTO(do_load_command);
 
 PRIVATE command_t cmd_list[] = 
 { 
-    {"CHECK",  ALT(CMD_CODE_CHECK ), 1, 1, do_check_command,   NIL,                    NIL, false, SIG_CHECK_STR,  HELP_CHECK_STR},
+    {"CHECK",  ALT(CMD_CODE_CHECK ), 0, 0, do_check_command,   NIL,                    NIL, false, SIG_CHECK_STR,  HELP_CHECK_STR},
     {"CONFIG", ALT(CMD_CODE_CONFIG), 1, 1, do_config_command,  NIL,                    NIL, false, SIG_CONFIG_STR, HELP_CONFIG_STR},
     {"HELP",   ALT(CMD_CODE_HELP  ), 0, 1, do_help_command,    NIL,                    NIL, false, SIG_HELP_STR,   HELP_HELP_STR},
     {"IF",     ALT(CMD_CODE_IF    ), 2, 3,                     NIL, do_if_command,     NIL, true,  SIG_IF_STR,     HELP_IF_STR},
@@ -40,7 +40,7 @@ PRIVATE command_t cmd_list[] =
     {"PRINT",  ALT(CMD_CODE_PRINT ), 0, 10, do_print_command,  NIL,                    NIL, false, SIG_PRINT_STR,  HELP_PRINT_STR},
     {"RETURN", ALT(CMD_CODE_RETURN), 0, 10, do_return_command, NIL,                    NIL, false, SIG_RETURN_STR, HELP_RETURN_STR},
     {"SRVS",   ALT(CMD_CODE_SRVS  ), 1, 10,                    NIL, do_srvs_command,   NIL, true,  SIG_SRVS_STR,   HELP_SRVS_STR},
-    {"TEST",   ALT(CMD_CODE_IF    ), 1, 2,                     NIL, do_test_command,   NIL, true,  SIG_TEST_STR,   HELP_TEST_STR},
+    {"TEST",   ALT(CMD_CODE_TEST  ), 1, 2,                     NIL, do_test_command,   NIL, true,  SIG_TEST_STR,   HELP_TEST_STR},
     {"WATCH",  ALT(CMD_CODE_WATCH ), 0, 2,                     NIL, do_watch_command,  NIL, true,  SIG_WATCH_STR,  HELP_WATCH_STR},
 };
 

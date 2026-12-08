@@ -61,7 +61,7 @@ PRIVATE bool device_init(IOTYPE type, const char* name, uint8_t* port_pins, size
 PRIVATE bool pin_is_ok(uint8_t pin)
 {
     UNUSED(pin);
-
+// Add in the real pin allocations from PicoPins
     return true;
 }
 

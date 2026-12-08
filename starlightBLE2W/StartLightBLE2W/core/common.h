@@ -26,7 +26,7 @@
 
 #define BIT(x) (1u << (x))
 
-#define ARRAY_SIZE(x) (sizeof(x) / sizeof(x[0]))
+#define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 
 #define AFTER_PTR(x, s) ((void*)(((uint8_t*)(x)) + (s)))
 
@@ -38,11 +38,6 @@
 #define UNUSED(x) (void)(x)
 
 typedef uint16_t handle_t;
-
-// BTStack defines.
-#define ENABLE_LOG_INFO 0
-#define ENABLE_LOG_ERROR 1
-#define ENABLE_LOG_DEBUG 0
 
 #define USE_DEBUG /**/
 
@@ -56,7 +51,7 @@ typedef uint16_t handle_t;
 #define DEBUG_LEVEL_MAX (-1)
 #define DEBUG_LEVEL_INITIAL DEBUG_LEVEL_MAX  // Initial value for Debug_Level.
 #define DEBUG_LEVEL_STARTUP 2                // Value for Debug_Level during startup.
-#define DEBUG_LEVEL_RUNNING 2                // Value for Debug_Level when (initially) running.
+#define DEBUG_LEVEL_RUNNING 0                // Value for Debug_Level when (initially) running.
 #endif //USE_DEBUG
 
 

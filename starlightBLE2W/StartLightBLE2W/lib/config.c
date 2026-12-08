@@ -20,8 +20,6 @@ PUBLIC char* Script_Start = "";
 
 #define SKIP_PIN 0xFF
 
-PUBLIC picopins_t Pico_Pins;        // Global pin state.
-
 
 PUBLIC int Save_Config(const char* str)
 {
@@ -55,8 +53,6 @@ PUBLIC char* Config_File(void)
 PUBLIC bool Load_Config(void)
 {
     bool result = false;
-
-    PicoPin_Initialize(&Pico_Pins);     // Start with fresh pin map.
 
     // Config always starts at sector zero of the flash.
     //
@@ -115,7 +111,7 @@ PRIVATE bool checks_match(const char* configp, uint32_t read_count, uint32_t rea
 
     bool pass = (read_count == count && read_check == check);
 
-    if (!pass) { POST_ERROR("pass %d, count %d %d, check %d %d", pass, read_count, count, read_check, check); }
+    if (!pass) { POST_ERROR("pass %d, count %lu %lu, check %lu %lu", pass, read_count, count, read_check, check); }
 
     return pass;
 }
@@ -320,7 +316,7 @@ PRIVATE bool read_pin_number(const char** configp, uint8_t* pin_number, uint8_t*
                 --max_pins;
                 result = true;
             }
-            else { POST_ERROR("invalid pin number %u!", pin_num); result = false; break; }
+            else { POST_ERROR("invalid pin number %lu!", pin_num);  result = false;  break; }
         }
         else { break; }
 //        else { POST_ERROR("can't read number '%d'", *p); break; }
@@ -523,7 +519,7 @@ PUBLIC bool Process_Config(const char* configp, bool apply_config)
                         {
                             uint32_t gcount, gcheck;
                             calc_checks(configp, &gcount, &gcheck);
-                            POST_ERROR("checksums failed got (%u %u), expected (%u %u)!", gcount, gcheck, count, check); 
+                            POST_ERROR("checksums failed got (%lu %lu), expected (%lu %lu)!", gcount, gcheck, count, check); 
                         }
                     }
                     else { POST_ERROR("expected newline1!"); }

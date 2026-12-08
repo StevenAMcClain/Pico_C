@@ -17,7 +17,7 @@ extern void Error_Set_Buffer(char* /*buff*/, size_t /*buff_size*/);
 
 extern bool Error_Posted(void);   // returns true if errors have been posted.
 
-extern void* Error_Post(const char* /*fmt*/, ...);
+extern void* Error_Post(const char* /*fmt*/, ...) __attribute__((format(printf, 1, 2)));
 
 #define POST_ERROR(fmt, ...) Error_Post("%s:"fmt, __func__, ##__VA_ARGS__)
 

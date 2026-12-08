@@ -90,13 +90,23 @@ extern void Post_Output_To(int slot, const char *buffer, uint16_t size);
 // With no current command, sends to every subscribed client.
 extern void Post_Output(const char *buffer, uint16_t size);
 
-
 // Send to the event characteristic of every client that has enabled it.
 extern void Post_Event(const char *buffer, uint16_t size);
 
 
 extern void Post_Event_To(int slot, const char* buffer, uint16_t size);
 
+
+// True if the client in 'slot' has enabled notifications on the characteristic with this
+// value handle. Any core.
+extern bool nus_service_notify_enabled(int slot, uint16_t value_handle);
+
+
+// Same as Post_Output() / Post_Event() but never wait for queue space: if a client's queue is
+// full the message is dropped (and counted by the notifier). For diagnostics such as error and
+// watcher dumps, which must not stall the code that posted them.
+extern void Post_Output_Nowait(const char *buffer, uint16_t size);
+extern void Post_Event_Nowait(const char *buffer, uint16_t size);
 
 #endif // NUS_SERVICE_H
 

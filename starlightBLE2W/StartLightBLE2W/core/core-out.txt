@@ -29,14 +29,15 @@ FILE: BLECore.c
 #include <pico/cyw43_arch.h>        // CYW43 radio init (cyw43_arch_init, etc.).
 #include <pico/multicore.h>         // multicore_launch_core1() for the shell.
 
+#include "ABLE_service.h"           // Application-specific GATT service.
 #include "conn.h"
-#include "config.h"                 // Persistent configuration.
+//#include "config.h"                 // Persistent configuration.
 #include "dev_info_service.h"       // Device Information GATT service.
 #include "error.h"                  // Error_Post / POST_ERROR logging.
-#include "ABLE_service.h"           // Application-specific GATT service.
 #include "notifier.h"               // Queued, chunked ATT notifications.
 #include "nus_service.h"            // Nordic UART Service (shell I/O over BLE).
 #include "shell.h"                  // Command shell (runs on core 1).
+#include "spsc_queue.h"             // Lock-free single-producer/single-consumer queue between cores.
 #include "variables.h"              // Shared runtime variables.
 #include "watcher.h"                // Watcher_Post event log.
 
@@ -78,7 +79,7 @@ PRIVATE const uint8_t adv_data[] = {
 
 // Must run in the btstack context (core0), after hci_init().
 //
-PUBLIC void BLE_Set_Node_Name(char* name)
+PUBLIC void BLE_Set_Node_Name(const char* name)
 {
     _Static_assert(MAX_SCAN_RESP_DATA_SIZE >= MAX_NODE_NAME_SIZE + 8, "scan_resp_data too small for node name");
 
@@ -126,7 +127,18 @@ PRIVATE void led_connected(bool on)
 PRIVATE void connections_changed(void)
 {
     led_connected(Conn_Count() > 0);
-    gap_advertisements_enable(Conn_Count() < MAX_CONNECTIONS ? 1 : 0);
+    bool state = Conn_Count() < MAX_CONNECTIONS ? 1 : 0;
+
+    if (state)
+    {
+        static bd_addr_t null_addr = {0};     // Zero-initialized; unused for undirected advertising.
+
+        // min, max, type (ADV_IND), direct addr type, direct addr, channel map (37/38/39), filter policy.
+        gap_advertisements_set_params(0x30, 0x30, 0, 0, null_addr, 0x07, 0x00);
+        gap_advertisements_set_data(sizeof(adv_data), (uint8_t*)adv_data);
+        gap_scan_response_set_data(scan_resp_len, (uint8_t*)scan_resp_data);
+    }
+    gap_advertisements_enable(state);
 }
 
 
@@ -237,25 +249,45 @@ PRIVATE void on_connected(hci_con_handle_t handle)
         return;
     }
 
-    Notifier_Reset(slot);               // Start the slot clean.
-    nus_service_reset(slot);            // CCCDs off.
-    // IO_Service_Reset(slot);
-    // Shell_Post_Open(slot, Conn_Gen(slot));      // Later, for multiple shells.
+    Notifier_Reset(slot);
+    nus_service_reset(slot);
+
+    if (!ble_session_event(SPSC_OPEN, slot))
+    {
+        DBG(0, DEBUG_BLUETOOTH, "[HCI] OPEN not delivered, dropping slot=%d handle=0x%04x\n", slot, handle);
+        Conn_Free(slot);
+        gap_disconnect(handle);
+        return;
+    }
 
     connections_changed();
 
-    DBG(0, DEBUG_BLUETOOTH, "[HCI] Connected, slot=%d handle=0x%04x (%d/%d)\n",
-        slot, handle, Conn_Count(), MAX_CONNECTIONS);
+    DBG(0, DEBUG_BLUETOOTH, "[HCI] Connected, slot=%d handle=0x%04x (%d/%d)\n", slot, handle, Conn_Count(), MAX_CONNECTIONS);
 }
 
-// PRIVATE void on_connected(hci_con_handle_t handle)
-// {
-//     connection_handle = handle;
 
-//     led_connected(true);
+void on_disconnect(uint8_t *packet)
+{
+    hci_con_handle_t handle =
+        hci_event_disconnection_complete_get_connection_handle(packet);
 
-//     DBG(0, DEBUG_BLUETOOTH, "[HCI] Connected, handle=0x%04x\n", handle);
-// }
+    int slot = Conn_FindByHandle(handle);
+
+    if (slot >= 0)
+    {
+        ble_session_event(SPSC_CLOSE, slot);
+
+        Notifier_Reset(slot);
+        nus_service_reset(slot);
+
+        Conn_Free(slot);
+        connections_changed();
+
+        DBG(0, DEBUG_BLUETOOTH,
+            "[HCI] Disconnected slot=%d handle=0x%04x\n",
+            slot, handle);
+    }
+}
 
 
 PRIVATE void HCI_packet_handler(uint8_t packet_type,
@@ -294,22 +326,34 @@ PRIVATE void HCI_packet_handler(uint8_t packet_type,
                 {
                     case HCI_SUBEVENT_LE_CONNECTION_COMPLETE:
                     {
-                        if (hci_subevent_le_connection_complete_get_status(packet) == ERROR_CODE_SUCCESS)
+                        uint8_t status = hci_subevent_le_connection_complete_get_status(packet);
+
+                        if (status == ERROR_CODE_SUCCESS)
                         {
                             on_connected(hci_subevent_le_connection_complete_get_connection_handle(packet));
                         }
-                        else { DBG(0, DEBUG_BLUETOOTH, "[HCI] Connection failed, status=0x%02x\n", hci_subevent_le_connection_complete_get_status(packet)); }
+                        else
+                        {
+                            DBG(0, DEBUG_BLUETOOTH, "[HCI] Connection failed, status=0x%02x\n", status);
+                            connections_changed();          // Make sure advertising is running again.
+                        }
                         break;
                     }
 #ifdef HCI_SUBEVENT_LE_ENHANCED_CONNECTION_COMPLETE_V1
                     // Newer btstack may deliver the enhanced variant instead.
                     case HCI_SUBEVENT_LE_ENHANCED_CONNECTION_COMPLETE_V1:
                     {
-                        if (hci_subevent_le_enhanced_connection_complete_v1_get_status(packet) == ERROR_CODE_SUCCESS)
+                        uint8_t status = hci_subevent_le_enhanced_connection_complete_v1_get_status(packet);
+
+                        if (status == ERROR_CODE_SUCCESS)
                         {
                             on_connected(hci_subevent_le_enhanced_connection_complete_v1_get_connection_handle(packet));
                         }
-                        else { DBG(0, DEBUG_BLUETOOTH, "[HCI] Connection failed, status=0x%02x\n", hci_subevent_le_enhanced_connection_complete_v1_get_status(packet)); }
+                        else
+                        {
+                            DBG(0, DEBUG_BLUETOOTH, "[HCI] Connection failed, status=0x%02x\n", status);
+                            connections_changed();
+                        }
                         break;
                     }
 #endif
@@ -335,23 +379,29 @@ PRIVATE void HCI_packet_handler(uint8_t packet_type,
 
             case HCI_EVENT_DISCONNECTION_COMPLETE:
             {
-                hci_con_handle_t handle = hci_event_disconnection_complete_get_connection_handle(packet);
-                int slot = Conn_Find(handle);
-
-                if (slot != CONN_NONE)
-                {
-                    DBG(0, DEBUG_BLUETOOTH, "[HCI] Disconnected slot=%d handle=0x%04x\n", slot, handle);
-
-                    Conn_Free(slot);                // First, so producers on core 1 stop queuing.
-                    Notifier_Reset(slot);
-                    nus_service_reset(slot);
-                    // IO_Service_Reset(slot);      // Drop watches for this slot.
-                    // Shell_Post_Close(slot);
-
-                    connections_changed();
-                }
+                on_disconnect(packet);
                 break;
             }
+//            case HCI_EVENT_DISCONNECTION_COMPLETE:
+//             {
+//                 hci_con_handle_t handle = hci_event_disconnection_complete_get_connection_handle(packet);
+//                 int slot = Conn_Find(handle);
+
+//                 if (slot != CONN_NONE)
+//                 {
+//                     DBG(0, DEBUG_BLUETOOTH, "[HCI] Disconnected slot=%d handle=0x%04x\n", slot, handle);
+
+//                     Conn_Free(slot);                // First, so producers on core 1 stop queuing.
+//                     ble_session_event(SPSC_CLOSE, slot);
+//                     Notifier_Reset(slot);
+//                     nus_service_reset(slot);
+//                     // IO_Service_Reset(slot);      // Drop watches for this slot.
+//                     // Shell_Post_Close(slot);
+
+//                     connections_changed();
+//                 }
+//                 break;
+//             }
 
             // case HCI_EVENT_DISCONNECTION_COMPLETE:
             // {
@@ -372,6 +422,10 @@ PRIVATE void HCI_packet_handler(uint8_t packet_type,
                 break;
             }
             case HCI_EVENT_NUMBER_OF_COMPLETED_PACKETS:   // 0x13
+            { 
+                DBG(0, DEBUG_BLUETOOTH, "COMPLETED_PACKETS\n");
+                break;
+            }
             case 0x61:   // BTSTACK_EVENT_NR_CONNECTIONS_CHANGED
             case 0x6E:   // Ignored (btstack / CYW43 internal)
             case 0xE7:   // CYW43 vendor-specific event
@@ -543,6 +597,8 @@ PUBLIC void BLECore_main(void)
     
     DBG(0, DEBUG_BLUETOOTH, "Starting.\n");
 
+    Conn_Init();
+
     Notifier_Initialize();
 
 //    cyw43_hal_set_printf(silent_printf);   // suppress CYW43 internal prints
@@ -589,17 +645,17 @@ PUBLIC void BLECore_main(void)
     Error_Set_Buffer(error_buffer, sizeof(error_buffer));
     Watcher_Set_Buffer(watcher_buffer, sizeof(watcher_buffer));
 
-    if (!Load_Config()) { DBG(0, DEBUG_BLUETOOTH, "Can't load CONFIG!\n"); }     // ----------------------------------------- Needs to be updated to new environment.
+//    if (!Load_Config()) { DBG(0, DEBUG_BLUETOOTH, "Can't load CONFIG!\n"); }     // ----------------------------------------- Needs to be updated to new environment.
 
     att_server_init(att_db_util_get_address(), read_callback, write_callback);
     att_server_register_packet_handler(att_server_packet_handler);
 
-    static bd_addr_t null_addr = {0};     // Zero-initialized; unused for undirected advertising.
+    // static bd_addr_t null_addr = {0};     // Zero-initialized; unused for undirected advertising.
 
-    // min, max, type (ADV_IND), direct addr type, direct addr, channel map (37/38/39), filter policy.
-    gap_advertisements_set_params(0x30, 0x30, 0, 0, null_addr, 0x07, 0x00);
-    gap_advertisements_set_data(sizeof(adv_data), (uint8_t*)adv_data);
-    gap_scan_response_set_data(scan_resp_len, (uint8_t*)scan_resp_data);
+    // // min, max, type (ADV_IND), direct addr type, direct addr, channel map (37/38/39), filter policy.
+    // gap_advertisements_set_params(0x30, 0x30, 0, 0, null_addr, 0x07, 0x00);
+    // gap_advertisements_set_data(sizeof(adv_data), (uint8_t*)adv_data);
+    // gap_scan_response_set_data(scan_resp_len, (uint8_t*)scan_resp_data);
     // gap_advertisements_enable(1);
     connections_changed();
 
@@ -617,7 +673,12 @@ PUBLIC void BLECore_main(void)
     // Everything the Shell touches is now initialized, so it is safe to start it.
     multicore_launch_core1(Shell_Core);
 
-    btstack_run_loop_execute();     // Never returns.
+    // Core 0 must be able to be paused by core 1 (e.g. for flash writes). Do this AFTER the
+    // launch: the victim IRQ handler discards FIFO words it doesn't recognize, and the launch
+    // handshake needs core 1's replies.
+    multicore_lockout_victim_init();
+
+    btstack_run_loop_execute();
 }
 
 //--------------------------------------------------
@@ -710,12 +771,10 @@ FILE: BLECore.h
 #include "common.h"
 
 extern void BLECore_main(void);
-extern void BLE_Set_Node_Name(char* name);
+extern void BLE_Set_Node_Name(const char* name);
 
 #define MAX_SCAN_RESP_DATA_SIZE 31
 #define MAX_NODE_NAME_SIZE (MAX_SCAN_RESP_DATA_SIZE - 8)   // Leave room for (Len, Type) * 2, 2 byte Company ID, and 2 byte Payload.
-
-extern volatile handle_t connection_handle;
 
 #define MAX_MTU_SIZE 247
 
@@ -738,7 +797,7 @@ FILE: btstack_config.h
 // BTstack features that can be enabled
 #ifdef ENABLE_BLE
 #define ENABLE_LE_PERIPHERAL
-#define ENABLE_LE_CENTRAL
+//#define ENABLE_LE_CENTRAL
 #define ENABLE_ATT_SERVER
 #define ENABLE_GATT_SERVER
 #define ENABLE_L2CAP_LE_CREDIT_BASED_FLOW_CONTROL_MODE
@@ -770,12 +829,12 @@ FILE: btstack_config.h
 // #define MAX_NR_BNEP_CHANNELS 1
 // #define MAX_NR_BNEP_SERVICES 1
 // #define MAX_NR_BTSTACK_LINK_KEY_DB_MEMORY_ENTRIES  2
-#define MAX_NR_GATT_CLIENTS 1
+#define MAX_NR_GATT_CLIENTS 4
 #define MAX_NR_HCI_CONNECTIONS 4
 // #define MAX_NR_HID_HOST_CONNECTIONS 1
 // #define MAX_NR_HIDS_CLIENTS 1
 // #define MAX_NR_HFP_CONNECTIONS 1
-#define MAX_NR_L2CAP_CHANNELS  4
+#define MAX_NR_L2CAP_CHANNELS  8
 #define MAX_NR_L2CAP_SERVICES  3
 // #define MAX_NR_RFCOMM_CHANNELS 1
 // #define MAX_NR_RFCOMM_MULTIPLEXERS 1
@@ -786,13 +845,13 @@ FILE: btstack_config.h
 #define MAX_NR_LE_DEVICE_DB_ENTRIES 16
 
 // Limit number of ACL/SCO Buffer to use by stack to avoid cyw43 shared bus overrun
-#define MAX_NR_CONTROLLER_ACL_BUFFERS 3
+#define MAX_NR_CONTROLLER_ACL_BUFFERS 8
 #define MAX_NR_CONTROLLER_SCO_PACKETS 3
 
 // Enable and configure HCI Controller to Host Flow Control to avoid cyw43 shared bus overrun
 #define ENABLE_HCI_CONTROLLER_TO_HOST_FLOW_CONTROL
 #define HCI_HOST_ACL_PACKET_LEN 1024
-#define HCI_HOST_ACL_PACKET_NUM 3
+#define HCI_HOST_ACL_PACKET_NUM 8
 #define HCI_HOST_SCO_PACKET_LEN 120
 #define HCI_HOST_SCO_PACKET_NUM 3
 
@@ -860,7 +919,7 @@ FILE: common.h
 
 #define BIT(x) (1u << (x))
 
-#define ARRAY_SIZE(x) (sizeof(x) / sizeof(x[0]))
+#define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 
 #define AFTER_PTR(x, s) ((void*)(((uint8_t*)(x)) + (s)))
 
@@ -874,9 +933,9 @@ FILE: common.h
 typedef uint16_t handle_t;
 
 // BTStack defines.
-#define ENABLE_LOG_INFO 0
+//#define ENABLE_LOG_INFO 0
 #define ENABLE_LOG_ERROR 1
-#define ENABLE_LOG_DEBUG 0
+//#define ENABLE_LOG_DEBUG 0
 
 #define USE_DEBUG /**/
 
@@ -890,7 +949,7 @@ typedef uint16_t handle_t;
 #define DEBUG_LEVEL_MAX (-1)
 #define DEBUG_LEVEL_INITIAL DEBUG_LEVEL_MAX  // Initial value for Debug_Level.
 #define DEBUG_LEVEL_STARTUP 2                // Value for Debug_Level during startup.
-#define DEBUG_LEVEL_RUNNING 2                // Value for Debug_Level when (initially) running.
+#define DEBUG_LEVEL_RUNNING 20                // Value for Debug_Level when (initially) running.
 #endif //USE_DEBUG
 
 
@@ -909,22 +968,25 @@ FILE: conn.c
 #include "common.h"
 #include "conn.h"
 
+#include <hardware/sync.h>
+
 
 PRIVATE volatile hci_con_handle_t conn_handle[MAX_CONNECTIONS];
 PRIVATE volatile uint8_t          conn_gen[MAX_CONNECTIONS];
-PRIVATE bool                      conn_inited = false;
 
 
-PRIVATE void conn_init(void)
+PUBLIC void Conn_Init(void)
 {
-    for (int i = 0; i < MAX_CONNECTIONS; ++i) { conn_handle[i] = HCI_CON_HANDLE_INVALID; }
-    conn_inited = true;
+    for (int i = 0; i < MAX_CONNECTIONS; ++i) 
+    { 
+        conn_handle[i] = HCI_CON_HANDLE_INVALID; 
+        conn_gen[i] = 0;
+    }
 }
 
 
 PUBLIC int Conn_Find(hci_con_handle_t h)
 {
-    if (!conn_inited) { conn_init(); }
     if (h == HCI_CON_HANDLE_INVALID) { return CONN_NONE; }
 
     for (int i = 0; i < MAX_CONNECTIONS; ++i) { if (conn_handle[i] == h) { return i; } }
@@ -932,9 +994,22 @@ PUBLIC int Conn_Find(hci_con_handle_t h)
 }
 
 
+PUBLIC int Conn_FindByHandle(hci_con_handle_t handle)
+{
+    for (int i = 0; i < MAX_CONNECTIONS; ++i)
+    {
+        if (conn_handle[i] == handle)
+        {
+            return i;
+        }
+    }
+
+    return -1;
+}
+
 PUBLIC int Conn_Alloc(hci_con_handle_t h)
 {
-    int slot = Conn_Find(h);                     // Duplicate event: reuse the slot.
+    int slot = Conn_Find(h);
     if (slot != CONN_NONE) { return slot; }
 
     for (int i = 0; i < MAX_CONNECTIONS; ++i)
@@ -942,23 +1017,26 @@ PUBLIC int Conn_Alloc(hci_con_handle_t h)
         if (conn_handle[i] == HCI_CON_HANDLE_INVALID)
         {
             ++conn_gen[i];
-            conn_handle[i] = h;                  // Publish last.
+            __dmb();                    // Generation visible before the handle is.
+            conn_handle[i] = h;         // Publish last.
             return i;
         }
     }
     return CONN_NONE;
 }
 
-
 PUBLIC void Conn_Free(int slot)
 {
-    if (slot >= 0 && slot < MAX_CONNECTIONS) { conn_handle[slot] = HCI_CON_HANDLE_INVALID; }
+    if (slot >= 0 && slot < MAX_CONNECTIONS) 
+    { 
+        __dmb();
+        conn_handle[slot] = HCI_CON_HANDLE_INVALID; 
+    }
 }
 
 
 PUBLIC hci_con_handle_t Conn_Handle(int slot)
 {
-    if (!conn_inited) { conn_init(); }
     return (slot >= 0 && slot < MAX_CONNECTIONS) ? conn_handle[slot] : HCI_CON_HANDLE_INVALID;
 }
 
@@ -969,7 +1047,10 @@ PUBLIC uint8_t Conn_Gen(int slot) { return (slot >= 0 && slot < MAX_CONNECTIONS)
 PUBLIC int Conn_Count(void)
 {
     int n = 0;
-    for (int i = 0; i < MAX_CONNECTIONS; ++i) { if (Conn_Handle(i) != HCI_CON_HANDLE_INVALID) { ++n; } }
+    for (int i = 0; i < MAX_CONNECTIONS; ++i) 
+    { 
+        if (conn_handle[i] != HCI_CON_HANDLE_INVALID) { ++n; } 
+    }
     return n;
 }
 
@@ -991,14 +1072,358 @@ FILE: conn.h
 #define MAX_CONNECTIONS 4
 #define CONN_NONE       (-1)
 
-int              Conn_Alloc(hci_con_handle_t h);   // Slot, or CONN_NONE if full. Core 0 only.
-int              Conn_Find(hci_con_handle_t h);    // Slot, or CONN_NONE.
-void             Conn_Free(int slot);              // Core 0 only.
-hci_con_handle_t Conn_Handle(int slot);            // HCI_CON_HANDLE_INVALID if free. Any core.
-uint8_t          Conn_Gen(int slot);               // Bumped on every alloc; detects slot reuse.
-int              Conn_Count(void);
+extern void             Conn_Init(void);
+extern int              Conn_Alloc(hci_con_handle_t h);   // Slot, or CONN_NONE if full. Core 0 only.
+extern int              Conn_Find(hci_con_handle_t h);    // Slot, or CONN_NONE.
+extern int              Conn_FindByHandle(hci_con_handle_t handle);
+extern void             Conn_Free(int slot);              // Core 0 only.
+extern hci_con_handle_t Conn_Handle(int slot);            // HCI_CON_HANDLE_INVALID if free. Any core.
+extern uint8_t          Conn_Gen(int slot);               // Bumped on every alloc; detects slot reuse.
+extern int              Conn_Count(void);
 
 // End file: conn.h
+
+
+
+================================================================================
+FILE: error.c
+================================================================================
+
+// File: error.c
+
+#include "common.h"
+#include "error.h"
+#include "msglog.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "shell.h"
+#include "nus_service.h"
+
+
+#define ERROR_FULL_HEADER ":::Emptying error buffers:::\n"
+
+PUBLIC uint32_t Error_Serial = 0;
+
+PRIVATE void error_dump(msglog_t* l, const char* header);
+
+PRIVATE msglog_t error_log = { .header = ERROR_FULL_HEADER, .dump = error_dump };
+
+
+typedef struct { char buf[244]; size_t len; } out_chunk_t;     // 244 = one notification chunk
+
+PRIVATE void out_flush(out_chunk_t* c)
+{
+    if (c->len) { Post_Output_Nowait(c->buf, (uint16_t)c->len); c->len = 0; }
+}
+
+//PRIVATE void out_flush(out_chunk_t* c) { if (c->len) { Post_Output(c->buf, (uint16_t)c->len); c->len = 0; } }
+
+PRIVATE void out_add(out_chunk_t* c, const char* s)
+{
+    size_t n = strlen(s);
+    if (n > sizeof(c->buf)) { n = sizeof(c->buf); }
+    if (c->len + n > sizeof(c->buf)) { out_flush(c); }
+    memcpy(c->buf + c->len, s, n);
+    c->len += n;
+}
+
+PRIVATE void error_dump(msglog_t* l, const char* header)
+{
+    out_chunk_t out = { .len = 0 };
+    int n = 0;
+
+    MSGLOG_FOREACH(l, line)
+    {
+        if (n == 0 && header) { out_add(&out, header); printf("%s\n", header); }
+
+        out_add(&out, line);
+        out_add(&out, "\n");
+        printf("*** Error[%d]: %s\n", n, line);
+        ++n;
+    }
+
+    out_flush(&out);
+
+    if (l->dropped || l->truncated)
+    {
+        printf("*** Error log: %lu dropped, %lu truncated\n",
+               (unsigned long)l->dropped, (unsigned long)l->truncated);
+        l->dropped = 0;
+        l->truncated = 0;
+    }
+}
+
+// PRIVATE void error_dump(msglog_t* l, const char* header)
+// {
+//     int n = 0;
+
+//     MSGLOG_FOREACH(l, line)
+//     {
+//         if (n == 0 && header)
+//         {
+//             Post_Output(header, 0);
+//             printf("%s\n", header);
+//         }
+
+//         Post_Output(line, 0);
+//         printf("*** Error[%d]: %s\n", n, line);
+//         Post_Output("\n", 1);
+//         ++n;
+//     }
+
+//     if (l->dropped || l->truncated)
+//     {
+//         printf("*** Error log: %lu dropped, %lu truncated\n",
+//                (unsigned long)l->dropped, (unsigned long)l->truncated);
+//         l->dropped   = 0;
+//         l->truncated = 0;
+//     }
+// }
+
+
+PUBLIC void Error_Clear(void)                              { MsgLog_Clear(&error_log); }
+PUBLIC void Error_Set_Buffer(char* buff, size_t buff_size) { MsgLog_Set_Buffer(&error_log, buff, buff_size); }
+PUBLIC bool Error_Posted(void)                             { return MsgLog_Posted(&error_log); }
+PUBLIC void Error_Dump(const char* message)                { MsgLog_Dump(&error_log, message); }
+PUBLIC void Error_Flush(const char* message)               { MsgLog_Flush(&error_log, message); }
+
+
+PUBLIC void* Error_Post(const char* fmt, ...)
+{
+    char msg[MAX_ERROR_SIZE];
+
+    va_list args;
+    va_start(args, fmt);
+    int n = vsnprintf(msg, sizeof(msg), fmt, args);
+    va_end(args);
+
+    ++Error_Serial;                         // Count it even if it can't be stored.
+
+    // On an encoding error the contents of msg are unspecified, so don't trust it.
+    if (n < 0) { msg[0] = '\0'; }
+
+    if (msg[0] == '\0') { return NULL; }    // Empty or unformattable message: ignore.
+
+    printf("%s\n", msg);                    // Console always gets it, even if the log drops it.
+
+    // vsnprintf returns the length it WANTED, so n >= sizeof(msg) means msg was cut short.
+    MsgLog_Add(&error_log, msg, (size_t)n >= sizeof(msg));
+
+    return NULL;
+}
+
+// PUBLIC void* Error_Post(const char* fmt, ...)
+// {
+//     char msg[MAX_ERROR_SIZE];
+
+//     va_list args;
+//     va_start(args, fmt);
+//     int n = vsnprintf(msg, sizeof(msg), fmt, args);
+//     va_end(args);
+
+//     ++Error_Serial;                         // Count it even if it can't be stored.
+
+//     if (msg[0] == 0) { return NULL; }       // Empty message: ignore.
+
+//     printf("%s\n", msg);                    // Console always gets it, even if the log drops it.
+
+//     MsgLog_Add(&error_log, msg, n < 0 || (size_t)n >= sizeof(msg));
+
+//     return NULL;
+// }
+
+// End of file: error.c
+
+
+#ifdef COMMENT
+// File: error.c
+
+#include "common.h"
+#include "error.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "shell.h"
+
+// Todo: No reentrancy/thread-safety guards on the shared globals (Error_Table, Error_BPtr, etc.)
+
+PRIVATE size_t Error_Buff_Size = 0;
+
+PRIVATE char* Error_Buff = NULL;
+
+PRIVATE size_t Error_Buff_Free = 0;
+PRIVATE char* Error_BPtr = NULL;
+
+PRIVATE char* Error_Table[MAX_ERROR_LINES] = {0};
+
+PRIVATE size_t Error_Count = 0;
+
+
+PUBLIC void Error_Clear(void)
+{
+    if (Error_Buff) { *Error_Buff = 0; }
+
+    Error_BPtr = Error_Buff;
+    Error_Buff_Free = Error_Buff_Size;
+
+    Error_Count = 0;
+
+    for (int i=0; i < MAX_ERROR_LINES; ++i)
+    {
+        Error_Table[i] = NULL;
+    }
+}
+
+
+PUBLIC void Error_Set_Buffer(char* buff, size_t buff_size)
+{
+    Error_Buff_Size = buff_size;
+    Error_Buff = buff;
+    Error_Clear();
+}
+
+
+PUBLIC bool Error_Posted(void)
+{
+    return Error_Count > 0;
+}
+
+
+PRIVATE bool Error_Get_Error_Line(size_t n, char**error_line)
+{
+    bool result = false;
+
+    if (n < Error_Count)
+    {
+        *error_line = Error_Table[n];
+        result = true;
+    }
+
+    return result;
+}
+
+
+PUBLIC uint32_t Error_Serial = 0;
+
+
+PUBLIC void* Error_Post(const char* fmt, ...)
+{
+    char msg[MAX_ERROR_SIZE];
+
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(msg, sizeof(msg), fmt, args);
+    va_end(args);
+
+    ++Error_Serial;                         // Count it even if it can't be stored.
+
+    size_t len = strlen(msg) + 1;           // Including the null.
+
+    if (len == 1) { return NULL; }               // Empty message: ignore.
+
+    printf("%s\n", msg);
+
+    if (!Error_Buff || Error_Buff_Size < 2) { return NULL; }     // No buffer configured: console only.
+
+    if (len > Error_Buff_Size)              // Message can never fit: truncate it.
+    {
+        len = Error_Buff_Size;
+        msg[len - 1] = 0;
+    }
+
+    if (len > Error_Buff_Free || Error_Count >= MAX_ERROR_LINES)
+    {
+        printf("!!!! Error buffer full: flushing !!!!\n");
+
+        Error_Dump(":::Emptying error buffers:::\n");
+        Error_Clear();                      // Now Error_Buff_Free == Error_Buff_Size >= len.
+    }
+
+    memcpy(Error_BPtr, msg, len);
+    Error_Table[Error_Count++] = Error_BPtr;
+
+    Error_BPtr += len;
+    Error_Buff_Free -= len;
+
+    return NULL;
+}
+
+
+PUBLIC void Error_Dump(const char* message)
+{
+    bool is_first = true;
+    int n = 0;
+    char* error_line;
+
+    while (Error_Get_Error_Line(n, &error_line))
+    {
+        if (is_first)
+        {
+            is_first = false;
+            Post_Output(message, 0);
+            printf("%s\n", message);
+        }
+
+        Post_Output(error_line, 0);
+        printf("*** Error[%d]: %s\n", n, error_line);
+        Post_Output("\n", 1);
+        ++n;
+    }
+}
+
+
+PUBLIC void Error_Flush(const char* message)
+{
+    if (Error_Count > 0) { Error_Dump(message); }
+    Error_Clear();
+}
+
+#endif  // COMMENT
+
+
+// End of file: error.c
+
+
+
+================================================================================
+FILE: error.h
+================================================================================
+
+// File: error.h
+
+#ifndef ERROR_H
+#define ERROR_H
+
+#include "common.h"
+
+#define MAX_ERROR_LINES 10
+#define MAX_ERROR_SIZE 80
+#define ERROR_BUFFER_SIZE (MAX_ERROR_LINES * MAX_ERROR_SIZE)
+
+extern uint32_t Error_Serial;      // Incremented on every post; compare before/after to detect errors.
+
+extern void Error_Clear(void);
+
+extern void Error_Set_Buffer(char* /*buff*/, size_t /*buff_size*/);
+
+extern bool Error_Posted(void);   // returns true if errors have been posted.
+
+extern void* Error_Post(const char* /*fmt*/, ...);
+
+#define POST_ERROR(fmt, ...) Error_Post("%s:"fmt, __func__, ##__VA_ARGS__)
+
+extern void Error_Dump(const char* message);
+
+extern void Error_Flush(const char* message);
+
+#endif // ERROR_H
+
+// End of file: error.h
 
 
 
@@ -1007,9 +1432,24 @@ FILE: gatt.h
 ================================================================================
 
 // File: gatt.h
+//
+// Constants for the GATT Characteristic Presentation Format (CPF) descriptor (0x2904).
+//
+// CPF layout (7 bytes):
+//   [0]    format      gatt_format_t
+//   [1]    exponent    gatt_exponent_t, signed 8-bit (cast to uint8_t in a byte array)
+//   [2..3] unit        16-bit UUID, LITTLE-ENDIAN  -> GATT_UNIT(x)
+//   [4]    namespace   gatt_namespace_t
+//   [5..6] description 16-bit, little-endian
+//
+// Example:
+//   { GATT_FMT_SINT16, (uint8_t)GATT_EXP_CENTI, GATT_UNIT(GATT_UNIT_TEMP_CELSIUS),
+//     GATT_NAMESPACE_BLUETOOTH_SIG, 0x00, 0x00 }
 
 #ifndef GATT_H
 #define GATT_H
+
+#include <stdint.h>
 
 
 typedef enum
@@ -1065,10 +1505,13 @@ typedef enum
 } gatt_namespace_t;
 
 
+// Bluetooth SIG assigned numbers, Units (0x27xx). Verify against the current SIG
+// "Assigned Numbers" document before relying on any value that isn't in your product.
 typedef enum
 {
     GATT_UNIT_UNITLESS             = 0x2700,
 
+    // SI base units.
     GATT_UNIT_METRE                = 0x2701,
     GATT_UNIT_KILOGRAM             = 0x2702,
     GATT_UNIT_SECOND               = 0x2703,
@@ -1077,61 +1520,57 @@ typedef enum
     GATT_UNIT_MOLE                 = 0x2706,
     GATT_UNIT_CANDELA              = 0x2707,
 
+    // Derived units.
     GATT_UNIT_SQUARE_METRE         = 0x2710,
     GATT_UNIT_CUBIC_METRE          = 0x2711,
     GATT_UNIT_METRES_PER_SECOND    = 0x2712,
     GATT_UNIT_METRES_PER_SEC2      = 0x2713,
-
     GATT_UNIT_RECIPROCAL_METRE     = 0x2714,
     GATT_UNIT_DENSITY              = 0x2715,
 
+    GATT_UNIT_FREQUENCY_HERTZ      = 0x2722,
+    GATT_UNIT_FORCE_NEWTON         = 0x2723,
     GATT_UNIT_PASCAL               = 0x2724,
     GATT_UNIT_ENERGY_JOULE         = 0x2725,
     GATT_UNIT_POWER_WATT           = 0x2726,
+    GATT_UNIT_ELECTRIC_CHARGE      = 0x2727,   // Coulomb
 
-    GATT_UNIT_ELECTRIC_CHARGE      = 0x2727,
-    GATT_UNIT_TEMP_CELSIUS         = 0x2728,
-    GATT_UNIT_TEMP_FAHRENHEIT      = 0x27AC,
+    GATT_UNIT_VOLT                 = 0x2728,
+    GATT_UNIT_CAPACITANCE_FARAD    = 0x2729,
+    GATT_UNIT_RESISTANCE_OHM       = 0x272A,
+    GATT_UNIT_CONDUCTANCE_SIEMENS  = 0x272B,
+    GATT_UNIT_FLUX_WEBER           = 0x272C,
+    GATT_UNIT_FIELD_TESLA          = 0x272D,
+    GATT_UNIT_INDUCTANCE_HENRY     = 0x272E,
 
-    GATT_UNIT_FREQUENCY_HERTZ      = 0x2722,
+    GATT_UNIT_TEMP_CELSIUS         = 0x272F,
 
-    GATT_UNIT_FORCE_NEWTON         = 0x2723,
+    GATT_UNIT_LUMEN                = 0x2730,
+    GATT_UNIT_LUX                  = 0x2731,
 
-    GATT_UNIT_VOLT                 = 0x272F,
-    GATT_UNIT_AMP                  = 0x2730,
-    GATT_UNIT_RESISTANCE_OHM       = 0x2731,
-    GATT_UNIT_CONDUCTANCE_SIEMENS  = 0x2733,
+    GATT_UNIT_RADIOACTIVITY_BQ     = 0x2732,   // Becquerel
+    GATT_UNIT_GRAY                 = 0x2733,
+    GATT_UNIT_SIEVERT              = 0x2734,
+    GATT_UNIT_CATALYTIC_ACTIVITY   = 0x2735,   // Katal
 
-    GATT_UNIT_CAPACITANCE_FARAD    = 0x2735,
-    GATT_UNIT_FLUX_WEBER           = 0x2736,
-    GATT_UNIT_FIELD_TESLA          = 0x2737,
-    GATT_UNIT_INDUCTANCE_HENRY     = 0x2738,
-
-    GATT_UNIT_LUMEN                = 0x2739,
-    GATT_UNIT_LUX                  = 0x273A,
-
-    GATT_UNIT_RADIOACTIVITY_BQ     = 0x273D,
-
-    GATT_UNIT_GRAY                 = 0x273E,
-    GATT_UNIT_SIEVERT              = 0x273F,
-
-    GATT_UNIT_CATALYTIC_ACTIVITY   = 0x2740,
-
-    GATT_UNIT_PRESSURE_MMHG        = 0x2781,
-
+    // Non-SI units.
     GATT_UNIT_TIME_MINUTE          = 0x2760,
     GATT_UNIT_TIME_HOUR            = 0x2761,
     GATT_UNIT_TIME_DAY             = 0x2762,
 
+    GATT_UNIT_PRESSURE_MMHG        = 0x2781,
+
+    GATT_UNIT_TEMP_FAHRENHEIT      = 0x27AC,
     GATT_UNIT_PERCENTAGE           = 0x27AD,
 
 } gatt_unit_t;
 
-#define GATT_UNIT(x) (x >> 8) & 0xFF, (x & 0xFF)
+
+// Emits the unit as two bytes, LITTLE-ENDIAN (low byte first), as the CPF descriptor requires.
+#define GATT_UNIT(x) (uint8_t)((x) & 0xFF), (uint8_t)(((x) >> 8) & 0xFF)
 
 
 #endif // GATT_H
-
 
 // End of file: gatt.h
 
@@ -1146,7 +1585,7 @@ FILE: lwipopts.h
 
 // No TCP/IP stack needed for BLE-only
 #define NO_SYS                      1
-#define LWIP_RAW                    1
+#define LWIP_RAW                    0
 #define LWIP_NETCONN                0
 #define LWIP_SOCKET                 0
 
@@ -1233,11 +1672,8 @@ PRIVATE void msglog_ensure(msglog_t* l)
 PUBLIC void MsgLog_Init(msglog_t* l)
 {
     if (!l) { return; }
-    if (l) { msglog_ensure(l); }
 
-    // Initialize the synchronization primitive before publishing the log
-    // to either core.
-    critical_section_init(&l->lock);
+    msglog_ensure(l);
 
     l->buff = NULL;
     l->size = 0;
@@ -1248,8 +1684,8 @@ PUBLIC void MsgLog_Init(msglog_t* l)
     l->dropped = 0;
     l->truncated = 0;
 
-    l->dump = NULL;
-    l->header = NULL;
+    // l->dump = NULL;
+    // l->header = NULL;
 }
 
 
@@ -1426,10 +1862,14 @@ PUBLIC void MsgLog_Dump(msglog_t* l, const char* header)
 // Flush
 // -----------------------------------------------------------------------------
 
+// Dump the buffered lines (if there is a dump callback), then empty the buffer.
+// Skipped entirely while another dump or add is in progress.
+//
 PUBLIC void MsgLog_Flush(msglog_t* l, const char* header)
 {
     if (!l) { return; }
-    if (l) { msglog_ensure(l); }
+
+    msglog_ensure(l);
 
     critical_section_enter_blocking(&l->lock);
 
@@ -1445,15 +1885,17 @@ PUBLIC void MsgLog_Flush(msglog_t* l, const char* header)
     {
         l->busy = true;
 
-        MsgLog_Dump_Busy(l, header);
+        MsgLog_Dump_Busy(l, header);        // Releases the lock while the callback runs.
 
         // Clear only after the callback has finished.
         MsgLog_Clear_Locked(l);
 
         l->busy = false;
     }
-    else if (!posted)
+    else
     {
+        // Nothing posted, or nobody to dump to: either way, leave the buffer empty.
+        // (Before, posted lines with no dump callback were never cleared.)
         MsgLog_Clear_Locked(l);
     }
 
@@ -1614,7 +2056,7 @@ FILE: msglog.h
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-//#include <string.h>
+#include <string.h>
 
 typedef struct msglog
 {
@@ -1638,12 +2080,14 @@ typedef struct msglog
 // Lines are packed back to back, each null-terminated.
 #define MSGLOG_FOREACH(l, p) for (char* p = (l)->buff; p && p < (l)->bptr; p += strlen(p) + 1)
 
-void MsgLog_Set_Buffer(msglog_t* l, char* buff, size_t size);
-void MsgLog_Clear(msglog_t* l);
-bool MsgLog_Posted(const msglog_t* l);
-void MsgLog_Add(msglog_t* l, const char* msg, bool cut);
-void MsgLog_Dump(msglog_t* l, const char* header);
-void MsgLog_Flush(msglog_t* l, const char* header);
+extern void MsgLog_Init(msglog_t* l);
+extern void MsgLog_Set_Buffer(msglog_t* l, char* buff, size_t size);
+extern void MsgLog_Clear(msglog_t* l);
+extern bool MsgLog_Posted(const msglog_t* l);
+extern void MsgLog_Add(msglog_t* l, const char* msg, bool cut);
+extern void MsgLog_Dump(msglog_t* l, const char* header);
+extern void MsgLog_Flush(msglog_t* l, const char* header);
+
 
 // End file: msglog.h
 
@@ -1663,12 +2107,15 @@ FILE: notifier.c
 #include <string.h>
 
 #include <btstack.h>
+#include <hardware/sync.h>              // __dmb(), __sev(), get_core_num()
 #include <pico/sync.h>
+#include <pico/time.h>                  // best_effort_wfe_or_timeout(), make_timeout_time_ms()
 #include <pico/util/queue.h>
 
 #include "BLECore.h"
 #include "conn.h"
-#include "error.h"
+//#include "error.h"
+#include "nus_service.h"                // nus_service_notify_enabled()
 
 
 // Last MTU seen by any slot. Diagnostic only; each send reads its own link's MTU.
@@ -1681,8 +2128,10 @@ PUBLIC uint32_t Last_MTU = 0;
 
 #define NOTIFICATION_CHUNK_SIZE (MAX_MTU_SIZE - 3)
 
-// Per slot. One entry is about 250 bytes, so 8 entries is 2 KB per slot. This also
-// caps the largest single message at 8 * NOTIFICATION_CHUNK_SIZE bytes.
+// Per slot. One entry is about 250 bytes, and queue_t allocates one extra element, so this
+// is roughly 2.2 KB per slot. Notifier_Post_buffer() (non-blocking) rejects any message
+// larger than MAX_NOTIFICATIONS_QUEUE * NOTIFICATION_CHUNK_SIZE bytes (about 1.9 KB).
+// Notifier_Post_buffer_wait() (core 1) has no size limit: it streams through the queue.
 #define MAX_NOTIFICATIONS_QUEUE 8
 
 typedef struct
@@ -1810,13 +2259,26 @@ PUBLIC void Notifier_Initialize(void)
 }
 
 
-// BTstack thread only. Call on connect and on disconnect for the slot.
+// BTstack thread only. Call on both connect and disconnect.
 //
-// Does NOT touch 'pending': if a task is already registered the handler clears it,
-// and clearing it here could queue the same registration twice.
+// Resets all per-slot notifier state:
 //
-// Clears 'requested': after a disconnect BTstack should not call send_reg back. I'm not
-// certain it discards the request in every version, so verify (see notes).
+//   - Discards the current partially-sent notification.
+//   - Empties the queued notification backlog.
+//   - Clears the dropped-message counter.
+//   - Clears the ATT send-request state.
+//
+// Queued notifications are already generation-tagged and stale chunks are
+// discarded automatically after a slot is reused. Resetting here is still
+// important because it immediately releases memory, prevents queue buildup,
+// and guarantees that each new connection starts with an empty notifier.
+//
+// Does NOT touch the connection table or CCCD state. Call
+// nus_service_reset() separately when resetting a connection.
+//
+// Clears 'requested' so the next connection starts clean. Any stale callback
+// state associated with the previous connection must not be carried forward
+// after a slot reset.
 //
 PUBLIC void Notifier_Reset(int slot)
 {
@@ -1833,13 +2295,47 @@ PUBLIC void Notifier_Reset(int slot)
 
     s->dropped   = 0;
     s->requested = false;
+
+    __sev();                              // Wake a core 1 producer waiting on this slot.
 }
 
 
 // -----------------------------------------------------------------------------
-// Queue a buffer for notification on one connection. Splits into
-// NOTIFICATION_CHUNK_SIZE pieces. The data is copied. Safe from either core
-// (queue_t is spinlock protected; no BTstack calls here).
+// Producers (either core)
+// -----------------------------------------------------------------------------
+
+// Queue as many chunks as currently fit, advancing *buffer and *size. Returns true if
+// anything was queued. Stops (without error) when the queue is full.
+PRIVATE bool post_chunks(slot_t* s, uint8_t gen, uint16_t attr_handle, const char** buffer, uint16_t* size)
+{
+    bool queued = false;
+
+    while (*size)
+    {
+        notification_buff_t note;          // Not zero-initialised: only 'length' bytes are used.
+
+        note.handle = attr_handle;
+        note.offset = 0;
+        note.gen    = gen;
+        note.length = (*size > NOTIFICATION_CHUNK_SIZE) ? NOTIFICATION_CHUNK_SIZE : *size;
+
+        memcpy(note.buffer, *buffer, note.length);
+
+        if (!queue_try_add(&s->queue, &note)) { break; }
+
+        queued   = true;
+        *buffer += note.length;
+        *size   -= note.length;
+    }
+
+    return queued;
+}
+
+
+// Safe from either core. Never waits. Copies the data and splits it into
+// NOTIFICATION_CHUNK_SIZE pieces. Rejects the whole message if it can't fit right now,
+// which includes any message larger than MAX_NOTIFICATIONS_QUEUE chunks (about 1.9 KB):
+// use Notifier_Post_buffer_wait() from core 1 for those.
 //
 // Returns false if nothing was queued or the message was truncated.
 //
@@ -1849,11 +2345,13 @@ PUBLIC bool Notifier_Post_buffer(int slot, uint16_t attr_handle, const char* buf
 
     if (!s || !notifier_initialized || !attr_handle || !buffer || !buffer_size) { return false; }
 
-    if (Conn_Handle(slot) == HCI_CON_HANDLE_INVALID) { return false; }
-
-    // Captured once. If the slot is freed and reused while we queue, the chunks carry the
-    // old generation and the sender discards them instead of delivering them to the new client.
+    // Read the generation BEFORE checking the handle. If the slot is freed and reused after
+    // this read, the chunks carry the old generation and the sender discards them. (Reading
+    // it after the check let a reused slot hand the old client's data to the new client.)
     uint8_t gen = Conn_Gen(slot);
+    __dmb();                                    // Order the gen read before the handle read.
+
+    if (Conn_Handle(slot) == HCI_CON_HANDLE_INVALID) { return false; }
 
     // Reject the whole message up front if it clearly can't fit, so the receiver doesn't get
     // a truncated message. (Racy against other producers, so the per-chunk check is still needed.)
@@ -1865,37 +2363,59 @@ PUBLIC bool Notifier_Post_buffer(int slot, uint16_t attr_handle, const char* buf
         return false;
     }
 
-    bool result = true;
-    bool queued = false;
+    bool queued = post_chunks(s, gen, attr_handle, &buffer, &buffer_size);
 
-    while (buffer_size)
-    {
-        notification_buff_t note;          // Not zero-initialised: only 'length' bytes are used.
-
-        note.handle = attr_handle;
-        note.offset = 0;
-        note.gen    = gen;
-        note.length = (buffer_size > NOTIFICATION_CHUNK_SIZE) ? NOTIFICATION_CHUNK_SIZE : buffer_size;
-
-        memcpy(note.buffer, buffer, note.length);
-
-        if (!queue_try_add(&s->queue, &note))
-        {
-            ++s->dropped;
-            result = false;
-            break;
-        }
-
-        queued = true;
-
-        buffer      += note.length;
-        buffer_size -= note.length;
-    }
+    if (buffer_size) { ++s->dropped; }          // Lost a race with another producer.
 
     // Kick the pipeline whenever ANYTHING was queued, even on a partial post.
     if (queued) { notifier_schedule(s); }
 
-    return result;
+    return buffer_size == 0;
+}
+
+
+// Core 1. Same as Notifier_Post_buffer(), but a message of any size is accepted: when the
+// slot's queue is full it waits for core 0 to drain it, up to timeout_ms. Returns false if
+// the client disconnected or the wait timed out; part of the message may already have
+// been sent in that case.
+//
+// On core 0 this falls back to the non-blocking version, because core 0 is what drains
+// the queues and waiting there would deadlock.
+//
+PUBLIC bool Notifier_Post_buffer_wait(int slot, uint16_t attr_handle, const char* buffer,
+                                      uint16_t buffer_size, uint32_t timeout_ms)
+{
+    if (get_core_num() == 0) { return Notifier_Post_buffer(slot, attr_handle, buffer, buffer_size); }
+
+    slot_t* s = slot_ptr(slot);
+
+    if (!s || !notifier_initialized || !attr_handle || !buffer || !buffer_size) { return false; }
+
+    uint8_t gen = Conn_Gen(slot);
+    __dmb();
+
+    if (Conn_Handle(slot) == HCI_CON_HANDLE_INVALID) { return false; }
+
+    absolute_time_t deadline = make_timeout_time_ms(timeout_ms);
+
+    while (true)
+    {
+        post_chunks(s, gen, attr_handle, &buffer, &buffer_size);
+
+        // Always kick: either everything is queued, or the queue is full and core 0 must drain it.
+        notifier_schedule(s);
+
+        if (!buffer_size) { return true; }
+
+        // Gone, or the slot was reused by a new client: stop rather than feed the wrong one.
+        if (Conn_Handle(slot) == HCI_CON_HANDLE_INVALID || Conn_Gen(slot) != gen) { return false; }
+
+        if (best_effort_wfe_or_timeout(deadline))       // Timed out.
+        {
+            ++s->dropped;
+            return false;
+        }
+    }
 }
 
 
@@ -1937,7 +2457,7 @@ PRIVATE void notifier_send_cb(void* context)
     {
         uint32_t dropped = s->dropped;
         s->dropped = 0;
-        POST_ERROR("slot %d: %lu notification(s) dropped (queue full).\n", slot, (unsigned long)dropped);
+        DBG(0, DEBUG_BLUETOOTH, "slot %d: %lu message(s) dropped (queue full or timed out).\n", slot, (unsigned long)dropped);
     }
 
     hci_con_handle_t handle = Conn_Handle(slot);
@@ -1955,7 +2475,20 @@ PRIVATE void notifier_send_cb(void* context)
     {
         if (!queue_try_remove(&s->queue, note)) { return; }
 
+        __sev();                                // Space freed: wake a core 1 producer waiting for room.
+
         if (note->gen != Conn_Gen(slot)) { note->length = 0; }
+    }
+
+    // The client turned notifications off while this was queued. Sending would fail, and
+    // retrying wouldn't help, so discard the chunk and carry on with the rest of the queue.
+    if (!nus_service_notify_enabled(slot, note->handle))
+    {
+        note->length = 0;
+        note->offset = 0;
+
+        if (!queue_is_empty(&s->queue)) { notifier_request_send(s); }
+        return;
     }
 
     uint32_t mtu = att_server_get_mtu(handle);
@@ -1963,9 +2496,11 @@ PRIVATE void notifier_send_cb(void* context)
 
     if (mtu <= 3)
     {
-        POST_ERROR("Notifier: slot %d invalid MTU=%lu", slot, (unsigned long)mtu);
+        DBG(0, DEBUG_BLUETOOTH, "slot %d invalid MTU=%lu\n", slot, (unsigned long)mtu);
         note->length = 0;                // Drop it rather than stall the pipeline.
         note->offset = 0;
+
+        if (!queue_is_empty(&s->queue)) { notifier_request_send(s); }
         return;
     }
 
@@ -1975,6 +2510,8 @@ PRIVATE void notifier_send_cb(void* context)
 
     int err = att_server_notify(handle, note->handle, note->buffer + note->offset, send_size);
 
+    DBG(0, DEBUG_BLUETOOTH, "[NOTIFY] slot %d sent %u bytes err=%d\n", slot, send_size, err);    
+
     if (err)
     {
         if ((err == BTSTACK_ACL_BUFFERS_FULL) || (err == ERROR_CODE_COMMAND_DISALLOWED))
@@ -1983,9 +2520,9 @@ PRIVATE void notifier_send_cb(void* context)
             return;
         }
 
-        // Anything else (e.g. notifications not enabled on the CCCD) won't fix itself by
-        // retrying. Drop this chunk so the rest of the queue isn't blocked.
-        POST_ERROR("Notifier: slot %d notify=%d", slot, err);
+        // Anything else won't fix itself by retrying. Drop this chunk so the rest of the
+        // queue isn't blocked.
+        DBG(0, DEBUG_BLUETOOTH, "slot %d notify=%d\n", slot, err);
         note->length = 0;
         note->offset = 0;
     }
@@ -2018,6 +2555,16 @@ FILE: notifier.h
 
 #include <stdbool.h>
 #include <stdint.h>
+
+// Wait budget for a producer on core 1 when a slot's queue is full (the client or link is slow).
+#define NOTIFIER_WAIT_MS 250
+
+// Core 1 only (falls back to Notifier_Post_buffer() on core 0). Like Notifier_Post_buffer(),
+// but a message of any size is accepted: when the slot's queue is full it waits for core 0
+// to drain it, up to timeout_ms. Returns false if the client disconnected or the wait timed
+// out; in that case part of the message may already have been sent.
+extern bool Notifier_Post_buffer_wait(int slot, uint16_t attr_handle, const char* buffer,
+                                      uint16_t buffer_size, uint32_t timeout_ms);
 
 // Per-connection notification queues. 'slot' is a connection slot from conn.h
 // (0 .. MAX_CONNECTIONS-1); 'attr_handle' is the ATT characteristic value handle.
@@ -2055,13 +2602,15 @@ FILE: nus_service.c
 
 #include <stdio.h>
 #include <string.h>
+
 #include <ble/att_server.h>
 #include <ble/att_db_util.h>
+#include <hardware/sync.h>
 
 #include "conn.h"
 #include "notifier.h"
 #include "shell.h"
-#include "spsc_queue.h"
+#include "spsc_queue.h"             // Lock-free single-producer/single-consumer queue between cores.
 
 
 // -----------------------------------------------------------------------------
@@ -2107,20 +2656,32 @@ PRIVATE uint16_t nus_len(const char* b, uint16_t n)
 
 
 // Reply to one connection's TX stream. Dropped if that client hasn't enabled notifications.
+PRIVATE void post_tx(int slot, const char* buffer, uint16_t size, bool wait)
+{
+    DBG(0, DEBUG_BLESERVICE, "TX slot=%d cccd=0x%04x len=%u\n", slot, (slot >= 0 && slot < MAX_CONNECTIONS) ? tx_cccd[slot] : 0xFFFF, size);
+
+    if (slot < 0 || slot >= MAX_CONNECTIONS) { return; }
+    if (!(tx_cccd[slot] & CCCD_NOTIFY)) { return; }
+
+    if (wait) { Notifier_Post_buffer_wait(slot, nus_tx_value_handle, buffer, size, NOTIFIER_WAIT_MS); }
+    else      { Notifier_Post_buffer(slot, nus_tx_value_handle, buffer, size); }
+}
+
+
 PUBLIC void Post_Output_To(int slot, const char* buffer, uint16_t size)
 {
     size = nus_len(buffer, size);
 
-    if (!buffer || !size || slot < 0 || slot >= MAX_CONNECTIONS) { return; }
-    if (!(tx_cccd[slot] & CCCD_NOTIFY)) { return; }
+    if (!buffer || !size) { return; }
 
-    Notifier_Post_buffer(slot, nus_tx_value_handle, buffer, size);
+    post_tx(slot, buffer, size, true);
 }
 
 
-// Reply to whoever is running the current command; with no current command
-// (e.g. an error raised from a callback), send to every subscribed client.
-PUBLIC void Post_Output(const char* buffer, uint16_t size)
+// Reply to whoever is running the current command. Only core 1 runs commands, so only core 1
+// may use Shell_Current_Slot. A message from core 0 (a callback, not a command) has no
+// session to answer: it goes to every client subscribed to TX.
+PRIVATE void post_output(const char* buffer, uint16_t size, bool wait)
 {
     size = nus_len(buffer, size);
 
@@ -2128,16 +2689,19 @@ PUBLIC void Post_Output(const char* buffer, uint16_t size)
 
     DBG(0, DEBUG_RESULTS, ">: '%.*s'\n", size, buffer);
 
-    int slot = Shell_Current_Slot;
+    int slot = (get_core_num() == 1) ? Shell_Current_Slot : CONN_NONE;
 
-    if (slot != CONN_NONE) { Post_Output_To(slot, buffer, size); return; }
+    if (slot != CONN_NONE) { post_tx(slot, buffer, size, wait); return; }
 
-    for (int i = 0; i < MAX_CONNECTIONS; ++i) { Post_Output_To(i, buffer, size); }
+    for (int i = 0; i < MAX_CONNECTIONS; ++i) { post_tx(i, buffer, size, wait); }
 }
+
+PUBLIC void Post_Output(const char* buffer, uint16_t size)        { post_output(buffer, size, true); }
+PUBLIC void Post_Output_Nowait(const char* buffer, uint16_t size) { post_output(buffer, size, false); }
 
 
 // Event stream: every client that enabled the event characteristic.
-PUBLIC void Post_Event(const char* buffer, uint16_t size)
+PRIVATE void post_event(const char* buffer, uint16_t size, bool wait)
 {
     size = nus_len(buffer, size);
 
@@ -2147,9 +2711,76 @@ PUBLIC void Post_Event(const char* buffer, uint16_t size)
 
     for (int i = 0; i < MAX_CONNECTIONS; ++i)
     {
-        if (event_cccd[i] & CCCD_NOTIFY) { Notifier_Post_buffer(i, nus_event_stream_handle, buffer, size); }
+        if (!(event_cccd[i] & CCCD_NOTIFY)) { continue; }
+
+        if (wait) { Notifier_Post_buffer_wait(i, nus_event_stream_handle, buffer, size, NOTIFIER_WAIT_MS); }
+        else      { Notifier_Post_buffer(i, nus_event_stream_handle, buffer, size); }
     }
 }
+
+PUBLIC void Post_Event(const char* buffer, uint16_t size)        { post_event(buffer, size, true); }
+PUBLIC void Post_Event_Nowait(const char* buffer, uint16_t size) { post_event(buffer, size, false); }
+
+// Send to one client's event characteristic. Dropped if that client hasn't enabled event
+// notifications. Waits for queue space (up to NOTIFIER_WAIT_MS) when called from core 1, so
+// a message of any size is delivered; on core 0 it never waits. size 0 means a
+// NUL-terminated string.
+PUBLIC void Post_Event_To(int slot, const char* buffer, uint16_t size)
+{
+    size = nus_len(buffer, size);
+
+    if (!buffer || !size || slot < 0 || slot >= MAX_CONNECTIONS) { return; }
+    if (!(event_cccd[slot] & CCCD_NOTIFY)) { return; }          // Not subscribed: drop.
+
+    Notifier_Post_buffer_wait(slot, nus_event_stream_handle, buffer, size, NOTIFIER_WAIT_MS);
+}
+
+
+// // Reply to one connection's TX stream. Dropped if that client hasn't enabled notifications.
+// PUBLIC void Post_Output_To(int slot, const char* buffer, uint16_t size)
+// {
+//     size = nus_len(buffer, size);
+
+//     if (!buffer || !size || slot < 0 || slot >= MAX_CONNECTIONS) { return; }
+//     if (!(tx_cccd[slot] & CCCD_NOTIFY)) { return; }
+
+//     Notifier_Post_buffer_wait(slot, nus_tx_value_handle, buffer, size);
+// }
+
+
+// // Reply to whoever is running the current command. Only core 1 runs commands, so only core 1
+// // may use Shell_Current_Slot. A message from core 0 (a callback, not a command) has no
+// // session to answer: it goes to every client subscribed to TX, without waiting.
+// PUBLIC void Post_Output(const char* buffer, uint16_t size)
+// {
+//     size = nus_len(buffer, size);
+
+//     if (!buffer || !size) { return; }
+
+//     DBG(0, DEBUG_RESULTS, ">: '%.*s'\n", size, buffer);
+
+//     int slot = (get_core_num() == 1) ? Shell_Current_Slot : CONN_NONE;
+
+//     if (slot != CONN_NONE) { Post_Output_To(slot, buffer, size); return; }
+
+//     for (int i = 0; i < MAX_CONNECTIONS; ++i) { Post_Output_To(i, buffer, size); }
+// }
+
+
+// // Event stream: every client that enabled the event characteristic.
+// PUBLIC void Post_Event(const char* buffer, uint16_t size)
+// {
+//     size = nus_len(buffer, size);
+
+//     if (!buffer || !size) { return; }
+
+//     if (*buffer != '\n') { DBG(0, DEBUG_RESULTS, ">: '%.*s'\n", size, buffer); }
+
+//     for (int i = 0; i < MAX_CONNECTIONS; ++i)
+//     {
+//         if (event_cccd[i] & CCCD_NOTIFY) { Notifier_Post_buffer_wait(i, nus_event_stream_handle, buffer, size); }
+//     }
+// }
 
 
 // -----------------------------------------------------------------------------
@@ -2188,11 +2819,10 @@ PUBLIC bool nus_service_handle_match(uint16_t handle)
 // ATT callbacks (core 0)
 // -----------------------------------------------------------------------------
 
-// BTstack may call with buffer == NULL to ask for the length; always 2 for a CCCD.
+// CCCDs are 2 bytes. BTstack calls with buffer == NULL to ask for the full attribute
+// length (always 2). Otherwise it asks for the bytes starting at 'offset' (long reads).
 PUBLIC uint16_t nus_service_read(int slot, handle_t handle, uint16_t offset, uint8_t* buffer, uint16_t buffer_size)
 {
-    UNUSED(offset);
-
     uint16_t value = 0;
 
     if (slot >= 0 && slot < MAX_CONNECTIONS)
@@ -2200,34 +2830,61 @@ PUBLIC uint16_t nus_service_read(int slot, handle_t handle, uint16_t offset, uin
         value = (handle == nus_event_stream_handle + 1) ? event_cccd[slot] : tx_cccd[slot];
     }
 
-    if (buffer && buffer_size >= 2) { little_endian_store_16(buffer, 0, value); }
+    if (!buffer) { return 2; }                       // Length query: whole attribute.
 
-    return 2;
+    if (offset >= 2) { return 0; }                   // Nothing left past the end.
+
+    uint8_t cccd[2];
+    little_endian_store_16(cccd, 0, value);
+
+    uint16_t remaining = 2 - offset;
+    uint16_t count     = (remaining < buffer_size) ? remaining : buffer_size;
+
+    memcpy(buffer, cccd + offset, count);
+
+    return count;
 }
 
 
 PUBLIC int nus_service_write(int slot, handle_t handle, uint16_t transaction_mode, uint16_t offset, uint8_t* buffer, uint16_t buffer_size)
 {
-    UNUSED(transaction_mode);
-    UNUSED(offset);
-
     if (slot < 0 || slot >= MAX_CONNECTIONS) { return ATT_ERROR_UNLIKELY_ERROR; }
 
     if (handle == nus_rx_value_handle)
     {
+        // Only plain writes (Write Request / Write Command). A long write arrives as
+        // prepare/validate/execute passes with offsets; accepting those would deliver the
+        // data twice or in pieces. Rejecting the prepare tells the client it isn't supported,
+        // so it has to stay within MTU - 3 (NUS_MAX_LEN).
+        if (transaction_mode != ATT_TRANSACTION_MODE_NONE) { return ATT_ERROR_REQUEST_NOT_SUPPORTED; }
+
+        if (offset != 0) { return ATT_ERROR_INVALID_OFFSET; }
+
         DBG(0, DEBUG_BLESERVICE, "RX slot %d (%u bytes): %.*s\n", slot, buffer_size, buffer_size, buffer);
+
+        // ble_rx() returns false if any part was dropped (core 1 not keeping up). Write
+        // Without Response can't report it, and spsc_rx_dropped() counts it, so ignore it here.
         ble_rx(slot, (char*)buffer, buffer_size);
+
         return ATT_ERROR_SUCCESS;
     }
 
     if (handle == nus_tx_value_handle + 1 || handle == nus_event_stream_handle + 1)
     {
-        if (buffer_size < 1) { return ATT_ERROR_INVALID_ATTRIBUTE_VALUE_LENGTH; }
+        // The CCCD is 2 bytes and can't be written in pieces.
+        if (transaction_mode != ATT_TRANSACTION_MODE_NONE) { return ATT_ERROR_REQUEST_NOT_SUPPORTED; }
+        if (offset != 0)                                   { return ATT_ERROR_INVALID_OFFSET; }
+        if (buffer_size < 1 || buffer_size > 2)            { return ATT_ERROR_INVALID_ATTRIBUTE_VALUE_LENGTH; }
 
         // Little-endian; accept a 1-byte write (high byte 0) because some stacks send it.
         uint16_t v = buffer[0] | (buffer_size >= 2 ? (uint16_t)(buffer[1] << 8) : 0);
 
+        // These characteristics are Notify only: indications (bit 1) and reserved bits are invalid.
+        if (v & ~CCCD_NOTIFY) { return ATT_ERROR_VALUE_NOT_ALLOWED; }
+
         if (handle == nus_tx_value_handle + 1) { tx_cccd[slot] = v; } else { event_cccd[slot] = v; }
+
+        DBG(0, DEBUG_BLESERVICE, "CCCD write slot %d handle 0x%04x v=0x%04x (tx handle 0x%04x)\n", slot, handle, v, nus_tx_value_handle);
 
         return ATT_ERROR_SUCCESS;
     }
@@ -2237,14 +2894,16 @@ PUBLIC int nus_service_write(int slot, handle_t handle, uint16_t transaction_mod
 }
 
 
-PUBLIC void Post_Event_To(int slot, const char* buffer, uint16_t size)
+// True if the client in 'slot' has enabled notifications on the characteristic with this
+// value handle. Any core.
+PUBLIC bool nus_service_notify_enabled(int slot, uint16_t value_handle)
 {
-    size = nus_len(buffer, size);
+    if (slot < 0 || slot >= MAX_CONNECTIONS) { return false; }
 
-    if (!buffer || !size || slot < 0 || slot >= MAX_CONNECTIONS) { return; }
-    if (!(event_cccd[slot] & CCCD_NOTIFY)) { return; }          // Not subscribed: drop.
+    if (value_handle == nus_tx_value_handle)           { return (tx_cccd[slot]    & CCCD_NOTIFY) != 0; }
+    if (value_handle == nus_event_stream_handle)       { return (event_cccd[slot] & CCCD_NOTIFY) != 0; }
 
-    Notifier_Post_buffer(slot, nus_event_stream_handle, buffer, size);
+    return true;                                       // Not one of ours: don't block it.
 }
 
 
@@ -2349,6 +3008,7 @@ extern void Post_Output_To(int slot, const char *buffer, uint16_t size);
 // With no current command, sends to every subscribed client.
 extern void Post_Output(const char *buffer, uint16_t size);
 
+extern void Post_Output_Nowait(const char* buffer, uint16_t size);
 
 // Send to the event characteristic of every client that has enabled it.
 extern void Post_Event(const char *buffer, uint16_t size);
@@ -2356,6 +3016,17 @@ extern void Post_Event(const char *buffer, uint16_t size);
 
 extern void Post_Event_To(int slot, const char* buffer, uint16_t size);
 
+
+// True if the client in 'slot' has enabled notifications on the characteristic with this
+// value handle. Any core.
+extern bool nus_service_notify_enabled(int slot, uint16_t value_handle);
+
+
+// Same as Post_Output() / Post_Event() but never wait for queue space: if a client's queue is
+// full the message is dropped (and counted by the notifier). For diagnostics such as error and
+// watcher dumps, which must not stall the code that posted them.
+extern void Post_Output_Nowait(const char *buffer, uint16_t size);
+extern void Post_Event_Nowait(const char *buffer, uint16_t size);
 
 #endif // NUS_SERVICE_H
 
@@ -2370,7 +3041,7 @@ FILE: spsc_queue.c
 // File: spsc_queue.c
 
 #include "common.h"
-#include "spsc_queue.h"
+#include "spsc_queue.h"             // Lock-free single-producer/single-consumer queue between cores.
 #include "conn.h"
 
 #include <hardware/sync.h>
@@ -2668,6 +3339,9 @@ FILE: StartLightBLE2W.c
 #include "shell.h"                  // Command shell (runs on core 1).
 #include "spsc_queue.h"             // Lock-free single-producer/single-consumer queue between cores.
 
+#if LIB_PICO_STDIO_USB
+#include <pico/stdio_usb.h> 
+#endif 
 
 // How long to wait for a USB terminal before carrying on anyway.
 // Without a timeout the node never starts when powered standalone.
@@ -2701,6 +3375,7 @@ PRIVATE void halt_forever(const char* msg)
 
 // Entry point, runs on core 0. Brings up stdio and hardware, then hands
 // control to the BLE stack, which owns core 0 for the life of the program.
+//
 PUBLIC int main(void) 
 {
     stdio_init_all();
@@ -2726,10 +3401,7 @@ PUBLIC int main(void)
     
     spsc_queue_init();                  // Core0 <-> core1 queue; must exist before core1 starts.
 
-    // Lets core1 pause this core (e.g. during flash writes) via multicore_lockout_start_blocking().
-    // The victim side must be registered on the core being paused, i.e. this one.
-    //
-    multicore_lockout_victim_init();
+    // The lockout victim init for this core happens in BLECore_main(), after core 1 is launched.
 
     // The Shell on core1 is launched from BLECore_main() once all of the shared
     // state (notifier, buffers, config, GATT table) has been initialized.
@@ -2760,8 +3432,12 @@ FILE: watcher.c
 #include <string.h>
 
 #include "shell.h"
+#include "nus_service.h"
 
-PRIVATE char watcher_msg[MAX_WATCHER_BUFFER_SIZE];    // Static: keeps big buffers off the stack.
+
+// One notification chunk (MAX_MTU_SIZE - 3). Keeping each Post_Event at or below this
+// size means one dump line group costs one notifier queue entry instead of one per line.
+#define WATCHER_DUMP_CHUNK 244
 
 PRIVATE void watcher_dump(msglog_t* l, const char* header);
 
@@ -2769,15 +3445,46 @@ PRIVATE void watcher_dump(msglog_t* l, const char* header);
 PRIVATE msglog_t watcher_log = { .header = "full", .dump = watcher_dump };
 
 
-// Lines are emitted exactly as stored, with no separator added. If Post_Event
-// doesn't terminate/separate messages, the lines will run together.
+// Packs lines back to back into one buffer and posts it when the next line won't fit.
+// Lines are emitted exactly as stored, with no separator added, same as before.
+typedef struct
+{
+    char   buf[WATCHER_DUMP_CHUNK];
+    size_t len;
+
+} dump_chunk_t;
+
+
+PRIVATE void chunk_flush(dump_chunk_t* c)
+{
+    if (c->len) { Post_Event_Nowait(c->buf, (uint16_t)c->len); c->len = 0; }
+}
+// PRIVATE void chunk_flush(dump_chunk_t* c)
+// {
+//     if (c->len) { Post_Event(c->buf, (uint16_t)c->len); c->len = 0; }
+// }
+
+
+PRIVATE void chunk_add(dump_chunk_t* c, const char* s, size_t n)
+{
+    if (n > sizeof(c->buf)) { n = sizeof(c->buf); }        // Can't happen: lines are < MAX_WATCHER_BUFFER_SIZE.
+
+    if (c->len + n > sizeof(c->buf)) { chunk_flush(c); }
+
+    memcpy(c->buf + c->len, s, n);
+    c->len += n;
+}
+
+
 PRIVATE void watcher_dump(msglog_t* l, const char* header)
 {
+    dump_chunk_t chunk = { .len = 0 };
+
     if (header) { printf("!!!! Watcher buffer full: flushing !!!!\n"); }
 
     MSGLOG_FOREACH(l, line)
     {
-        Post_Event(line, (uint16_t)strlen(line));
+        chunk_add(&chunk, line, strlen(line));
     }
 
     if (l->dropped || l->truncated)
@@ -2786,11 +3493,13 @@ PRIVATE void watcher_dump(msglog_t* l, const char* header)
         int len = snprintf(note, sizeof(note), "[watcher: %lu dropped, %lu truncated]",
                            (unsigned long)l->dropped, (unsigned long)l->truncated);
 
-        if (len > 0) { Post_Event(note, (uint16_t)((size_t)len < sizeof(note) ? (size_t)len : sizeof(note) - 1)); }
+        if (len > 0) { chunk_add(&chunk, note, (size_t)len < sizeof(note) ? (size_t)len : sizeof(note) - 1); }
 
         l->dropped   = 0;
         l->truncated = 0;
     }
+
+    chunk_flush(&chunk);
 }
 
 
@@ -2802,6 +3511,7 @@ PUBLIC void Watcher_Flush(void)                              { MsgLog_Flush(&wat
 
 
 // O(n): walks the packed lines. Same contract as before.
+// Not locked: call from the same core that posts, or when posting is quiet.
 PUBLIC bool Watcher_Get_Watcher_Line(size_t n, char** watcher_line)
 {
     if (!watcher_line) { return false; }
@@ -2819,238 +3529,23 @@ PUBLIC bool Watcher_Get_Watcher_Line(size_t n, char** watcher_line)
 
 PUBLIC void Watcher_Post(const char* fmt, ...)
 {
-    // Must test BEFORE formatting: watcher_msg is static, and a nested Post
-    // during a flush would overwrite the message MsgLog_Add is still holding.
+    // Cheap early-out so we don't format a message that will be rejected. MsgLog_Add
+    // re-checks under the lock, so a stale read here is harmless.
     if (watcher_log.busy) { ++watcher_log.dropped; return; }
+
+    // On the stack: each caller (either core) gets its own buffer, and MsgLog_Add copies
+    // the text before returning, so nested or concurrent posts can't corrupt it.
+    char msg[MAX_WATCHER_BUFFER_SIZE];
 
     va_list args;
     va_start(args, fmt);
-    int n = vsnprintf(watcher_msg, sizeof(watcher_msg), fmt, args);
+    int n = vsnprintf(msg, sizeof(msg), fmt, args);
     va_end(args);
 
-    if (watcher_msg[0] == 0) { return; }        // Empty message: ignore.
+    if (n < 0 || msg[0] == 0) { return; }       // Encoding error or empty message: ignore.
 
-    MsgLog_Add(&watcher_log, watcher_msg, n < 0 || (size_t)n >= sizeof(watcher_msg));
+    MsgLog_Add(&watcher_log, msg, (size_t)n >= sizeof(msg));
 }
-
-// End of file: watcher.c
-
-#ifdef COMMENT
-// File: watcher.c
-
-#include "common.h"
-#include "watcher.h"
-
-#include "msglog.h"
-
-#include <string.h>
-
-#include "shell.h"
-
-
-
-PRIVATE char watcher_msg[MAX_WATCHER_BUFFER_SIZE];
-
-
-PRIVATE void watcher_dump(msglog_t* l)
-{
-    for (char* p = l->buff; p < l->bptr; p += strlen(p) + 1)
-        Post_Event(p, strlen(p));
-    /* + the "[watcher: N dropped, M truncated]" note, then zero the counters */
-}
-
-
-PRIVATE msglog_t watcher_log = { .scratch = watcher_msg,
-                                 .scratch_size = sizeof watcher_msg,
-                                 .dump = watcher_dump };
-
-
-PUBLIC void Watcher_Post(const char* fmt, ...)
-{ 
-    va_list a; va_start(a, fmt); MsgLog_VPost(&watcher_log, fmt, a); va_end(a); 
-}
-
-
-
-
-// #include <stdarg.h>
-// #include <stdio.h>
-// #include <string.h>
-
-// #include "shell.h"
-
-// // Todo: No reentrancy/thread-safety guards on the shared globals (Watcher_Table, Watcher_BPtr, etc.)
-
-// PRIVATE size_t Watcher_Buff_Size = 0;
-
-// PRIVATE char* Watcher_Buff = NULL;
-
-// PRIVATE size_t Watcher_Buff_Free = 0;
-// PRIVATE char* Watcher_BPtr = NULL;
-
-// PRIVATE char* Watcher_Table[MAX_WATCHER_RECORDS] = {0};
-
-// PRIVATE size_t watcher_count = 0;
-
-// PRIVATE char watcher_msg[MAX_WATCHER_BUFFER_SIZE];       // Static: keeps big buffers off the stack.
-
-// PRIVATE volatile bool watcher_dump_lock = false;         // Set while Watcher_Dump is iterating.
-// PRIVATE volatile bool watcher_post_lock = false;         // Set while Watcher_Post is running.
-
-// PRIVATE uint32_t watcher_dropped   = 0;                  // Messages dropped due to re-entrancy.
-// PRIVATE uint32_t watcher_truncated = 0;                  // Messages that were cut short.
-
-
-// // Replace the tail of a truncated, null-terminated string of 'len' bytes
-// // (including the null) with "...".
-// PRIVATE void watcher_mark_truncated(char* s, size_t len)
-// {
-//     if (len >= 4)
-//     {
-//         s[len - 4] = '.';
-//         s[len - 3] = '.';
-//         s[len - 2] = '.';
-//     }
-//     s[len - 1] = 0;
-
-//     ++watcher_truncated;
-// }
-
-
-// PUBLIC void Watcher_Clear(void)
-// {
-//     if (Watcher_Buff && Watcher_Buff_Size > 0) { *Watcher_Buff = 0; }
-
-//     Watcher_BPtr = Watcher_Buff;
-//     Watcher_Buff_Free = Watcher_Buff_Size;
-
-//     watcher_count = 0;
-
-//     memset(Watcher_Table, 0, sizeof(Watcher_Table));
-// }
-
-
-// PUBLIC void Watcher_Set_Buffer(char* buff, size_t buff_size)
-// {
-//     Watcher_Buff_Size = buff_size;
-//     Watcher_Buff = buff;
-//     Watcher_Clear();
-// }
-
-
-// PUBLIC bool Watcher_Posted(void)
-// {
-//     return watcher_count > 0;
-// }
-
-
-// PUBLIC bool Watcher_Get_Watcher_Line(size_t n, char** watcher_line)
-// {
-//     if (!watcher_line) return false;
-
-//     *watcher_line = NULL;
-
-//     if (n >= watcher_count) { return false; }
-
-//     *watcher_line = Watcher_Table[n];
-
-//     return true;
-// }
-
-
-// PUBLIC void Watcher_Post(const char* fmt, ...)
-// {
-//     // Re-entrant call (from Post_Event during a dump, or from within Post itself):
-//     // posting now could clear/overwrite the lines Watcher_Dump is iterating. Drop it.
-//     if (watcher_dump_lock || watcher_post_lock)
-//     {
-//         ++watcher_dropped;
-//         return;
-//     }
-
-//     watcher_post_lock = true;
-
-//     va_list args;
-//     va_start(args, fmt);
-//     int n = vsnprintf(watcher_msg, sizeof(watcher_msg), fmt, args);
-//     va_end(args);
-
-//     size_t len = strlen(watcher_msg) + 1;       // Including the null.
-
-//     if (len == 1) { goto done; }                // Empty message: ignore.
-
-//     if (n < 0 || (size_t)n >= sizeof(watcher_msg))      // vsnprintf cut it short.
-//     {
-//         watcher_mark_truncated(watcher_msg, len);
-//     }
-
-//     if (!Watcher_Buff || Watcher_Buff_Size < 2) { goto done; }   // No buffer configured.
-
-//     if (len > Watcher_Buff_Size)                // Message can never fit: truncate it.
-//     {
-//         len = Watcher_Buff_Size;
-//         watcher_mark_truncated(watcher_msg, len);
-//     }
-
-//     if (len > Watcher_Buff_Free || watcher_count >= MAX_WATCHER_RECORDS)
-//     {
-//         printf("!!!! Watcher buffer full: flushing !!!!\n");
-//         Watcher_Dump();                         // Nested Posts are dropped while this runs.
-//         Watcher_Clear();                        // Now Watcher_Buff_Free == Watcher_Buff_Size >= len.
-//     }
-
-//     memcpy(Watcher_BPtr, watcher_msg, len);
-//     Watcher_Table[watcher_count++] = Watcher_BPtr;
-
-//     Watcher_BPtr += len;
-//     Watcher_Buff_Free -= len;
-
-// done:
-//     watcher_post_lock = false;
-// }
-
-
-// PUBLIC void Watcher_Dump(void)
-// {
-//     watcher_dump_lock = true;
-
-//     size_t n = 0;
-//     char* watcher_line;
-
-//     // Lines are emitted exactly as stored, with no separator added. If Post_Event
-//     // doesn't terminate/separate messages, the lines will run together.
-//     while (Watcher_Get_Watcher_Line(n, &watcher_line))
-//     {
-//         Post_Event(watcher_line, strlen(watcher_line));
-//         ++n;
-//     }
-
-//     if (watcher_dropped || watcher_truncated)
-//     {
-//         char note[64];
-//         int len = snprintf(note, sizeof(note), "[watcher: %lu dropped, %lu truncated]",
-//                            (unsigned long)watcher_dropped, (unsigned long)watcher_truncated);
-
-//         if (len > 0) { Post_Event(note, (size_t)len < sizeof(note) ? (size_t)len : sizeof(note) - 1); }
-
-//         watcher_dropped   = 0;
-//         watcher_truncated = 0;
-//     }
-
-//     //Post_Event("\n", 1);
-
-//     watcher_dump_lock = false;
-// }
-
-
-// PUBLIC void Watcher_Flush(void)
-// {
-//     if (watcher_count > 0) { Watcher_Dump(); }
-//     Watcher_Clear();
-// }
-
-#endif // COMMENT
-
 
 // End of file: watcher.c
 
@@ -3067,7 +3562,7 @@ FILE: watcher.h
 
 #include "common.h"
 
-#define MAX_WATCHER_RECORDS 10
+#define MAX_WATCHER_RECORDS 10      // Just a hint.  
 #define MAX_WATCHER_BUFFER_SIZE 80
 #define WATCHER_BUFFER_SIZE (MAX_WATCHER_RECORDS * MAX_WATCHER_BUFFER_SIZE)
 
