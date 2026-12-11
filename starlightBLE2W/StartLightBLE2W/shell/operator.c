@@ -177,7 +177,7 @@ PUBLIC bool Is_Valid_Operator(const char* s)
 {
     // Multi-character operators
     static const char* const otab[] = { "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+=", "-=",
-                                        "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "->", "++", "--" };
+                                        "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", /*"->" , "++", "--"*/ };
 
     // Single-char operators
     if (strlen(s) == 1) { return Is_Operator_Char(s[0]); }

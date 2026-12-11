@@ -347,6 +347,19 @@ PRIVATE const atom_t* eval_unary(context_t* context, operator_t op, const atom_t
     {
         case OP_SUB: case OP_NEG: case OP_POS:              // parser's unary minus
         {
+            // Integer operands: exact 64-bit math, no float round-trip.
+            if (rhs->type == ATOM_TYPE_INT || rhs->type == ATOM_TYPE_UINT || rhs->type == ATOM_TYPE_BYTE)
+            {
+                int64_t i;
+
+                if (!Atom_To_I64(rhs, &i)) return NULL;
+
+                if (op != OP_POS) i = -i;
+
+                return eval_from_i64(context, i);
+            }
+
+            // FLOAT, BOOL, and anything else numeric.
             FLOAT_TYPE v;
 
             if (!Atom_To_Number(rhs, &v)) return NULL;
@@ -382,16 +395,106 @@ PRIVATE const atom_t* eval_unary(context_t* context, operator_t op, const atom_t
     }
 }
 
+// PRIVATE const atom_t* eval_unary(context_t* context, operator_t op, const atom_t* rhs)
+// {
+//     switch (op)
+//     {
+//         case OP_SUB: case OP_NEG: case OP_POS:              // parser's unary minus
+//         {
+//             FLOAT_TYPE v;
+
+//             if (!Atom_To_Number(rhs, &v)) return NULL;
+
+//             if (op != OP_POS) v = -v;
+
+//             return eval_from_float(context, v);
+//         }
+//         case OP_NOT:
+//         {
+//             uint32_t b;
+
+//             if (!Atom_To_Bool(rhs, &b)) return NULL;
+
+//             return eval_bool(context, !b);
+//         }
+//         case OP_BITNOT:
+//         {
+//             uint32_t u;
+
+//             if (!Atom_To_U32(rhs, &u)) return NULL;
+
+//             atom_t *r = Atom_New(context);
+
+//             if (!r) return NULL;
+
+//             if (rhs->type == ATOM_TYPE_INT) { r->type = ATOM_TYPE_INT;  r->data.i  = ~u; }
+//             else                            { r->type = ATOM_TYPE_UINT; r->data.ui = ~u; }
+
+//             return r;
+//         }
+//         default: { return POST_ERROR("unsupported unary operator %d", op); }
+//     }
+// }
+
 
 // -----------------------------------------------------------------------------
 // Binary operators (both operands already evaluated)
 // 
+// -----------------------------------------------------------------------------
+// Binary operators (both operands already evaluated)
+//
+// Integer-like operands (BOOL, BYTE, INT, UINT) are computed in int64_t so
+// results stay exact even when FLOAT_TYPE is single precision.  Anything
+// involving a FLOAT, and any integer result that can't be represented in
+// int64_t, uses the FLOAT_TYPE path.
+//
+PRIVATE bool is_integer_atom(const atom_t* a)
+{
+    switch (a->type)
+    {
+        case ATOM_TYPE_BOOL: case ATOM_TYPE_BYTE:
+        case ATOM_TYPE_INT:  case ATOM_TYPE_UINT:   { return true; }
+        default:                                    { return false; }
+    }
+}
+
+
 PRIVATE const atom_t* eval_binary(context_t* context, operator_t op, const atom_t* lhs, const atom_t* rhs)
 {
     switch (op)
     {
         case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV:        // Arithmetic
         {
+            // ---- Integer path: exact 64-bit math ----
+            if (is_integer_atom(lhs) && is_integer_atom(rhs))
+            {
+                int64_t li, ri, res;
+
+                if (!Atom_To_I64(lhs, &li)) return NULL;
+                if (!Atom_To_I64(rhs, &ri)) return NULL;
+
+                if (op == OP_DIV && ri == 0) { return POST_ERROR("divide by zero"); }
+
+                bool done = true;
+
+                switch (op)
+                {
+                    case OP_ADD: res = li + ri; break;                  // 32-bit operands: no int64 overflow
+                    case OP_SUB: res = li - ri; break;
+                    case OP_MUL: done = !__builtin_mul_overflow(li, ri, &res); break;   // UINT*UINT can exceed int64
+                    default:                                            // OP_DIV
+                    {
+                        if (li % ri == 0) { res = li / ri; }            // exact quotient stays an integer
+                        else              { done = false; }             // fractional result: use float
+                        break;
+                    }
+                }
+
+                if (done) { return eval_from_i64(context, res); }
+                // otherwise fall through to the float path
+            }
+
+            // ---- Float path ----
             FLOAT_TYPE lv, rv;
 
             if (!Atom_To_Number(lhs, &lv)) return NULL;
@@ -450,12 +553,31 @@ PRIVATE const atom_t* eval_binary(context_t* context, operator_t op, const atom_
         }
         case OP_LT: case OP_LE: case OP_GT: case OP_GE: case OP_EQ: case OP_NE:        // Relational
         {
+            bool b = false;
+
+            if (is_integer_atom(lhs) && is_integer_atom(rhs))       // exact integer compare
+            {
+                int64_t li, ri;
+
+                if (!Atom_To_I64(lhs, &li)) return NULL;
+                if (!Atom_To_I64(rhs, &ri)) return NULL;
+
+                switch (op)
+                {
+                    case OP_LT: b = (li <  ri); break;
+                    case OP_LE: b = (li <= ri); break;
+                    case OP_GT: b = (li >  ri); break;
+                    case OP_GE: b = (li >= ri); break;
+                    case OP_EQ: b = (li == ri); break;
+                    default:    b = (li != ri); break;
+                }
+                return eval_bool(context, b);
+            }
+
             FLOAT_TYPE lv, rv;
 
             if (!Atom_To_Number(lhs, &lv)) return NULL;
             if (!Atom_To_Number(rhs, &rv)) return NULL;
-
-            bool b = false;
 
             switch (op)
             {
@@ -503,6 +625,124 @@ PRIVATE const atom_t* eval_binary(context_t* context, operator_t op, const atom_
         default: { return POST_ERROR("Unsupported operator %d!", op); }
     }
 }
+
+// PRIVATE const atom_t* eval_binary(context_t* context, operator_t op, const atom_t* lhs, const atom_t* rhs)
+// {
+//     switch (op)
+//     {
+//         case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV:        // Arithmetic
+//         {
+//             FLOAT_TYPE lv, rv;
+
+//             if (!Atom_To_Number(lhs, &lv)) return NULL;
+//             if (!Atom_To_Number(rhs, &rv)) return NULL;
+
+//             FLOAT_TYPE r = 0.0;
+
+//             switch (op)
+//             {
+//                 case OP_ADD: r = lv + rv; break;
+//                 case OP_SUB: r = lv - rv; break;
+//                 case OP_MUL: r = lv * rv; break;
+//                 default:
+//                 {
+//                     if (rv == 0.0) { return POST_ERROR("divide by zero"); }
+
+//                     r = lv / rv;
+//                     break;
+//                 }
+//             }
+//             return eval_from_float(context, r);
+//         }
+//         case OP_MOD:
+//         {
+//             int64_t lv, rv;
+//             if (!Atom_To_I64(lhs, &lv)) return NULL;
+//             if (!Atom_To_I64(rhs, &rv)) return NULL;
+
+//             if (rv == 0) { return POST_ERROR("modulo by zero"); }
+
+//             return eval_from_i64(context, lv % rv);       // 64-bit: INT32_MIN % -1 is safe
+//         }
+//         case OP_SHL: case OP_SHR:
+//         {
+//             uint32_t v, s;
+
+//             if (!Atom_To_U32(lhs, &v)) { return NULL; }
+//             if (!Atom_To_U32(rhs, &s)) { return NULL; }
+
+//             if (s >= 32) { return POST_ERROR("shift count out of range");  }
+
+//             const bool is_signed = (lhs->type == ATOM_TYPE_INT);
+
+//             atom_t *r = Atom_New(context);
+
+//             if (!r) return NULL;
+
+//             if (op == OP_SHL)                        { v <<= s;          }    // unsigned shift: no signed-overflow UB
+//             else if (is_signed && (v & 0x80000000u)) { v   = ~(~v >> s); }    // arithmetic shift: replicate the sign bit
+//             else                                     { v >>= s;          }
+
+//             if (is_signed) { r->type = ATOM_TYPE_INT;  r->data.i  = (int32_t)v; }
+//             else           { r->type = ATOM_TYPE_UINT; r->data.ui = v; }
+
+//             return r;
+//         }
+//         case OP_LT: case OP_LE: case OP_GT: case OP_GE: case OP_EQ: case OP_NE:        // Relational
+//         {
+//             FLOAT_TYPE lv, rv;
+
+//             if (!Atom_To_Number(lhs, &lv)) return NULL;
+//             if (!Atom_To_Number(rhs, &rv)) return NULL;
+
+//             bool b = false;
+
+//             switch (op)
+//             {
+//                 case OP_LT: b = (lv <  rv); break;
+//                 case OP_LE: b = (lv <= rv); break;
+//                 case OP_GT: b = (lv >  rv); break;
+//                 case OP_GE: b = (lv >= rv); break;
+//                 case OP_EQ: b = (lv == rv); break;
+//                 default:    b = (lv != rv); break;
+//             }
+//             return eval_bool(context, b);
+//         }
+//         case OP_AND: case OP_XOR: case OP_OR:
+//         {
+//             uint32_t lv, rv;
+
+//             if (!Atom_To_U32(lhs, &lv)) return NULL;
+//             if (!Atom_To_U32(rhs, &rv)) return NULL;
+
+//             uint32_t res;
+
+//             switch (op)
+//             {
+//                 case OP_AND: res = lv & rv; break;
+//                 case OP_XOR: res = lv ^ rv; break;
+//                 default:     res = lv | rv; break;
+//             }
+
+//             atom_t *r = Atom_New(context);
+
+//             if (!r) return NULL;
+
+//             if (lhs->type == ATOM_TYPE_INT && rhs->type == ATOM_TYPE_INT)
+//             {
+//                 r->type   = ATOM_TYPE_INT;
+//                 r->data.i = (int32_t)res;
+//             }
+//             else
+//             {
+//                 r->type    = ATOM_TYPE_UINT;
+//                 r->data.ui = res;
+//             }
+//             return r;
+//         }
+//         default: { return POST_ERROR("Unsupported operator %d!", op); }
+//     }
+// }
 
 
 // Types that make sense as a stored variable value.

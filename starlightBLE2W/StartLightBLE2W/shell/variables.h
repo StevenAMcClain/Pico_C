@@ -1,4 +1,3 @@
-// File: variables.h
 
 #ifndef VARIABLES_H
 #define VARIABLES_H
@@ -10,68 +9,120 @@
 #include "atom.h"
 #include "conn.h"                       // MAX_CONNECTIONS.
 
-#define MAX_VARIABLES 50
+#define MAX_VARIABLES 80
 
 // Bit 31 of watch_mask: a watch set from a non-BLE session (slot CONN_NONE).
 // Such a watch is sent to every client subscribed to the event stream.
 #define WATCH_ANY (1u << 31)
 
-_Static_assert(MAX_CONNECTIONS <= 31, "watch_mask uses bit 31 for WATCH_ANY");
+_Static_assert(MAX_CONNECTIONS <= 31,
+               "watch_mask uses bit 31 for WATCH_ANY");
+
 
 struct variable;
+
 typedef atom_t* (*get_function_t)(struct variable* var);
-typedef bool (*set_function_t)(struct variable* var, const atom_t* value);   // Returns true if the value was accepted and stored, false if rejected.
+
+typedef bool (*set_function_t)(
+    struct variable* var,
+    const atom_t* value);
+
 
 typedef enum var_flags
 {
-    VAR_FLAG_NONE = 0,
+    VAR_FLAG_NONE      = 0,
+    VAR_FLAG_ATT_VALUE = 1u << 0,
 
 } var_flags_t;
 
 
 typedef struct variable
 {
-    var_flags_t flags;                 // Variable flags (e.g., read-only, pointer, etc.)
+    var_flags_t flags;
 
     const char* name;
     atom_t atom;
 
-    set_function_t set_function;   // Optional function to call when the variable is set.  Replaces all var processing except read-only.
-    get_function_t get_function;   // Optional function to call when the variable is retrieved.  Replaces all var processing.
+    // Optional custom access functions.
+    set_function_t set_function;
+    get_function_t get_function;
 
-    void* user_data;               // Optional user data associated with the variable.
+    // Optional user data.
+    // For ATOM_TYPE_ATT_VALUE, this points to an ATT_VALUE.
+    void* user_data;
 
-    // Bit n = the client in connection slot n is watching this variable.
-    // Written only on core 1 (shell commands, SPSC_CLOSE), so the read-modify-write needs no lock.
+    // Bit n = client in connection slot n is watching this variable.
+    // Written only on core 1.
     // Read by Var_Notify(), which may run on either core.
     volatile uint32_t watch_mask;
 
 } variable_t;
 
 
+// Initialization.
 extern void Var_Initialize(void);
 
-extern variable_t* Var_Set(const char* name, atom_t* value);
 
-extern variable_t* Var_Get(const char* name);
+// Register an external ATT object in the shared name namespace.
+// The object pointer is stored in variable_t.user_data.
+// Duplicate names are rejected.
+//
+extern variable_t* Var_Register(
+    const char* name,
+    void* user_data,
+    get_function_t get_function,
+    set_function_t set_function
+);
 
-extern variable_t* Var_Get_Index(size_t index);
+// Set or retrieve variables by name.
+extern variable_t* Var_Set(
+    const char* name,
+    atom_t* value);
 
-extern bool Var_SetValue(variable_t* var, const atom_t* value);
+extern variable_t* Var_Get(
+    const char* name);
+
+extern variable_t* Var_Get_Index(
+    size_t index);
+
+
+// Set a variable's value.
+extern bool Var_SetValue(
+    variable_t* var,
+    const atom_t* value);
+
 
 // Sends the variable's new value to every client watching it.
-extern void Var_Notify(variable_t* var);
+extern void Var_Notify(
+    variable_t* var);
 
-extern bool Var_Update(variable_t* var, const atom_t* value);
 
-extern void Dump_Variables(char** buffp, size_t* buffsizep, const char* glob);
+// Update a variable and notify watchers.
+extern bool Var_Update(
+    variable_t* var,
+    const atom_t* value);
 
-// Core 1 only. Start or stop a slot watching a variable. Pass Shell_Current_Slot;
-// CONN_NONE (a non-BLE console) watches via WATCH_ANY.
-extern void Var_Watch(variable_t* var, int slot, bool on);
 
-// Core 1 only. Drop all of a slot's watches. Call on SPSC_OPEN and SPSC_CLOSE.
-extern void Var_Close_Session(int slot);
+// List variables.
+extern void Dump_Variables(
+    char** buffp,
+    size_t* buffsizep,
+    const char* glob);
+
+
+// Core 1 only. Start or stop a slot watching a variable.
+// Pass Shell_Current_Slot; CONN_NONE watches via WATCH_ANY.
+extern void Var_Watch(
+    variable_t* var,
+    int slot,
+    bool on);
+
+
+// Core 1 only. Drop all of a slot's watches.
+// Call on SPSC_OPEN and SPSC_CLOSE.
+extern void Var_Close_Session(
+    int slot);
+
 
 #endif // VARIABLES_H
 

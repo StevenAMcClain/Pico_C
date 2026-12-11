@@ -148,7 +148,6 @@ starlightBLE2W/watcher-claude.c.bak
 starlightBLE2W/StartLightBLE2W/.gitignore
 starlightBLE2W/StartLightBLE2W/dev_info_service.c.bak
 starlightBLE2W/StartLightBLE2W/pico_sdk_import.cmake
-starlightBLE2W/StartLightBLE2W/picoflash.c
 starlightBLE2W/StartLightBLE2W/startlightBLE2W.ld
 starlightBLE2W/StartLightBLE2W/.vscode/c_cpp_properties.json
 starlightBLE2W/StartLightBLE2W/.vscode/cmake-kits.json
@@ -162,7 +161,6 @@ starlightBLE2W/StartLightBLE2W/docs/Lex Formal Spec.docx
 starlightBLE2W/StartLightBLE2W/docs/Lex Grammar.txt
 starlightBLE2W/StartLightBLE2W/docs/StarLight_BLOB.txt
 starlightBLE2W/StartLightBLE2W/headers/cmd_if copy 2.h
-starlightBLE2W/StartLightBLE2W/tools/bump_sw_rev.py
 starlightBLE2W - Checkpoint/All.bat
 starlightBLE2W - Checkpoint/all.txt
 starlightBLE2W - Checkpoint/StartLightBLE2W/.gitignore
@@ -256,3 +254,5 @@ starlightBLE2W - Checkpoint/StartLightBLE2W/headers/var_list.h
 starlightBLE2W - Checkpoint/StartLightBLE2W/headers/variables.h
 starlightBLE2W - Checkpoint/StartLightBLE2W/headers/watcher.h
 starlightBLE2W - Checkpoint/StartLightBLE2W/headers/ws2812.h
+starlightBLE2W/StartLightBLE2W/shell/shell-out.txt
+starlightBLE2W/StartLightBLE2W/core/version.h.bak

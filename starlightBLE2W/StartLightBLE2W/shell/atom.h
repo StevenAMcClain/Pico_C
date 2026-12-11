@@ -44,6 +44,7 @@ typedef enum
     ATOM_TYPE_LIST,         // 13 - A list of atoms (stored in ptr)
     ATOM_TYPE_COMMAND,      // 14 - A pointer to a Command.
     ATOM_TYPE_EXPRESSION,   // 15 - A pointer to an Expression.
+    ATOM_TYPE_ATT_VALUE,    // 16 - A pointer to a GATT attribute.
 
 } atom_type_t;
 

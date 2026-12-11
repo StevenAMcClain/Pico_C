@@ -418,6 +418,9 @@ PRIVATE void atom_promote(atom_t* atom)
     // ---------------------------------------------------------
     // SIGNED INTEGER
     // Supports decimal, hexadecimal and binary magnitudes.
+    // Results match what the unary operator would produce:
+    //   +N : INT up to INT32_MAX, otherwise UINT (same as unsigned N)
+    //   -N : INT down to INT32_MIN, otherwise FLOAT
     // ---------------------------------------------------------
     if (has_sign)
     {
@@ -426,34 +429,42 @@ PRIVATE void atom_promote(atom_t* atom)
 
         if (!parse_unsigned_magnitude(rest, &magnitude, &format_flag))
         {
-//            return process_word(atom);   // Does this work????
-
             process_word(atom);
             return;
         }
 
-        // INT32_MIN has a magnitude of INT32_MAX + 1.
-        // Positive signed values cannot exceed INT32_MAX.
-        const uint32_t limit = negative
-                             ? (uint32_t)INT32_MAX + 1u
-                             : (uint32_t)INT32_MAX;
-
-        if (magnitude > limit)
+        if (!negative)
         {
-            POST_ERROR("signed value too large!");
+            if (magnitude > (uint32_t)INT32_MAX)
+            {
+                atom->type = ATOM_TYPE_UINT;
+                atom->flags = format_flag;
+                atom->data.ui = magnitude;
+            }
+            else
+            {
+                atom->type = ATOM_TYPE_INT;
+                atom->flags = format_flag;
+                atom->data.i = (int32_t)magnitude;
+            }
             return;
         }
 
-        atom->type = ATOM_TYPE_INT;
-        atom->flags = format_flag;
+        if (magnitude <= (uint32_t)INT32_MAX + 1u)
+        {
+            atom->type = ATOM_TYPE_INT;
+            atom->flags = format_flag;
 
-        if (negative)    // Avoid negating INT32_MIN or converting its magnitude
-        {                // to int32_t before the special case is handled.
-
+            // Avoid negating INT32_MIN: its magnitude doesn't fit in int32_t.
             if (magnitude == (uint32_t)INT32_MAX + 1u) { atom->data.i = INT32_MIN; }
             else                                       { atom->data.i = -(int32_t)magnitude; }
         }
-        else                                           { atom->data.i = (int32_t)magnitude; }
+        else                                            // below INT32_MIN: same as "- 3000000000"
+        {
+            atom->type = ATOM_TYPE_FLOAT;
+            atom->flags = ATOM_FLAG_NONE;
+            atom->data.f = -(FLOAT_TYPE)magnitude;
+        }
         return;
     }
 

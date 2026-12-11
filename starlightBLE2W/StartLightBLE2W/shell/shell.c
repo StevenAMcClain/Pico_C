@@ -232,7 +232,6 @@ PUBLIC void Shell_Core(void)
 // Shell main loop entry point.  This runs on core1 and never returns.
 {
     Core1_Setup_Stack_Monitor();
-    Var_Initialize();
 
     shell_initialize();
 

@@ -22,6 +22,7 @@
 #include "shell.h"                  // Command shell (runs on core 1).
 #include "spsc_queue.h"             // Lock-free single-producer/single-consumer queue between cores.
 #include "stack_monitor.h"
+#include "variables.h"
 
 
 #if LIB_PICO_STDIO_USB
@@ -78,6 +79,8 @@ PUBLIC int main(void)
     // External PSRAM must be up before anything allocates from it.
     //
     if (!PSram_Init()) { halt_forever("PSram_Init failed"); }
+
+    Var_Initialize();
 
     PicoPin_Initialize(&Pico_Pins);     // Start with fresh pin map.
 
