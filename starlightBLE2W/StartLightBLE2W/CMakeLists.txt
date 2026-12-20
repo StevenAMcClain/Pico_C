@@ -99,6 +99,7 @@ add_executable(StartLightBLE2W
     core/nus_service.c
     core/spsc_queue.c
     core/stack_monitor.c
+    core/variables.c
     core/watcher.c
 
     device/debug_pin.c
@@ -115,6 +116,7 @@ add_executable(StartLightBLE2W
     lib/globmatch.c
     lib/hashtab.c
     lib/heap.c
+    lib/malloc_stats.c
 
     services/ABLE_service.c
     services/dev_info_service.c
@@ -134,7 +136,6 @@ add_executable(StartLightBLE2W
     shell/print.c
     shell/shell.c
     shell/var_list.c
-    shell/variables.c
     )
 
 

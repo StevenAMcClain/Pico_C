@@ -140,7 +140,7 @@ PRIVATE bool IOSERV_Initialize_Led(const char* name, uint8_t* port_pins, size_t 
         }
         // printf("\n");
 
-        /*ATT_VALUE* val =*/ Att_Values_Add(handle, name, IOTYPE_LED, (uintptr_t)led_pins, 0, 0, user_desc);
+        /*ATT_VALUE* val =*/ Att_Values_Add(handle, name, IOTYPE_LED, (uintptr_t)led_pins, LED_VALUE_LEN, 0, user_desc);
 
         result = true;
     }

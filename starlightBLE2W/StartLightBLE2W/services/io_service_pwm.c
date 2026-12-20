@@ -65,7 +65,7 @@ PUBLIC bool IOSERV_Initialize_PWM(const char* name, uint8_t* port_pins, size_t p
 
         PicoPWM_Initialize(port_pin, USE_LINEAR);
 
-        /* ATT_VALUE* val = */ Att_Values_Add(handle, name, IOTYPE_PWM, (uintptr_t)port_pin, 0, 0, user_desc);
+        /* ATT_VALUE* val = */ Att_Values_Add(handle, name, IOTYPE_PWM, (uintptr_t)port_pin, PWM_VALUE_LEN, 0, user_desc);
         return true;
     }
     else { POST_ERROR("Can't reserve port pin %d!", port_pin); }

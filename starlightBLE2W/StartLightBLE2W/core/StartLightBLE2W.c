@@ -65,7 +65,7 @@ PUBLIC int main(void)
 
     stdio_init_all();
 
-    #if LIB_PICO_STDIO_USB
+#if LIB_PICO_STDIO_USB
     {
         // Give a USB host time to enumerate so early printf output isn't lost.
         // Bounded by a timeout so a standalone board (no host) still boots.
@@ -75,6 +75,10 @@ PUBLIC int main(void)
         sleep_ms(100);                  // Settle time after connect before the first output.
     }
     #endif 
+
+#ifdef __ARM_FP
+    printf("Hardware FPU enabled\n");
+#endif
 
     // External PSRAM must be up before anything allocates from it.
     //

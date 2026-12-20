@@ -10,6 +10,7 @@
 #define HELP_LIST_STR \
     "LIST ATTR - Display list of Attr Servers.\n"\
     "LIST CMDS - Display list of commands.\n"\
+    "LIST STAT - Display malloc heap stats.\n"\
     "LIST VARS - Display list of variables."
 
 extern CMD_COOKED_PROTO(do_list_command);

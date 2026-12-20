@@ -325,8 +325,8 @@ PUBLIC bool Att_Apply_Write(
 
     if (!att_value)
     {
-        POST_ERROR("no att_value!");
-        return false;
+        return POST_ERROR("no att_value!");
+//        return false;
     }
 
     if (handle != att_value->handle)
@@ -352,6 +352,29 @@ PUBLIC bool Att_Apply_Write(
         POST_ERROR("can't handle iotype %d!\n", att_value->type);
     }
 
+if (ok)
+{
+    variable_t* var = Var_Get(att_value->name);
+
+    if (var)
+    {
+        var->atom.flags = ATOM_FLAG_NONE;
+        var->atom.next  = 0;
+
+        if (att_value->value_len == 1)
+        {
+            var->atom.type = ATOM_TYPE_BYTE;
+            var->atom.data.b = (uint8_t)val;
+        }
+        else
+        {
+            var->atom.type = ATOM_TYPE_UINT;
+            var->atom.data.ui = val;
+        }
+
+        Var_Notify(var);
+    }
+}
     return ok;
 }
 

@@ -5,6 +5,8 @@
 
 #include "ABLE_service.h"
 
+#define LED_VALUE_LEN 4
+
 #define NUM_LED_PINS 4
 
 extern ioserv_function_t IOServ_Led;

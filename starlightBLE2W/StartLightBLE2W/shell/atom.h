@@ -15,7 +15,7 @@ typedef int32_t RLINK;
 #define RLINK_NEXT(p) ((p)->next ? RLINK_PTR((p), (p)->next) : NULL)
 
 //--------------------------------------
-typedef double FLOAT_TYPE;
+typedef float FLOAT_TYPE;
 typedef uint32_t INT_TYPE;
 
 #define USE_EPSILON_FLOAT_COMPARE

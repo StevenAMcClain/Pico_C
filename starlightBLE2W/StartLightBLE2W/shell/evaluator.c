@@ -31,12 +31,7 @@ PUBLIC atom_t* Atom_New(context_t* context)
 }
 
 
-
-PRIVATE bool atom_copy_list(
-    context_t* context,
-    atom_t* dst,
-    const atom_t* src,
-    bool persistent)
+PRIVATE bool atom_copy_list(context_t* context, atom_t* dst, const atom_t* src, bool persistent)
 {
     atom_t* head = NULL;
     atom_t* tail = NULL;
@@ -71,11 +66,7 @@ PRIVATE bool atom_copy_list(
 }
 
 
-PUBLIC bool Atom_Copy(
-    context_t* context,
-    atom_t* dst,
-    const atom_t* src,
-    bool persistent)
+PUBLIC bool Atom_Copy(context_t* context, atom_t* dst, const atom_t* src, bool persistent)
 {
     if (!dst || !src || (!persistent && !context))
     {
@@ -395,47 +386,6 @@ PRIVATE const atom_t* eval_unary(context_t* context, operator_t op, const atom_t
     }
 }
 
-// PRIVATE const atom_t* eval_unary(context_t* context, operator_t op, const atom_t* rhs)
-// {
-//     switch (op)
-//     {
-//         case OP_SUB: case OP_NEG: case OP_POS:              // parser's unary minus
-//         {
-//             FLOAT_TYPE v;
-
-//             if (!Atom_To_Number(rhs, &v)) return NULL;
-
-//             if (op != OP_POS) v = -v;
-
-//             return eval_from_float(context, v);
-//         }
-//         case OP_NOT:
-//         {
-//             uint32_t b;
-
-//             if (!Atom_To_Bool(rhs, &b)) return NULL;
-
-//             return eval_bool(context, !b);
-//         }
-//         case OP_BITNOT:
-//         {
-//             uint32_t u;
-
-//             if (!Atom_To_U32(rhs, &u)) return NULL;
-
-//             atom_t *r = Atom_New(context);
-
-//             if (!r) return NULL;
-
-//             if (rhs->type == ATOM_TYPE_INT) { r->type = ATOM_TYPE_INT;  r->data.i  = ~u; }
-//             else                            { r->type = ATOM_TYPE_UINT; r->data.ui = ~u; }
-
-//             return r;
-//         }
-//         default: { return POST_ERROR("unsupported unary operator %d", op); }
-//     }
-// }
-
 
 // -----------------------------------------------------------------------------
 // Binary operators (both operands already evaluated)
@@ -625,124 +575,6 @@ PRIVATE const atom_t* eval_binary(context_t* context, operator_t op, const atom_
         default: { return POST_ERROR("Unsupported operator %d!", op); }
     }
 }
-
-// PRIVATE const atom_t* eval_binary(context_t* context, operator_t op, const atom_t* lhs, const atom_t* rhs)
-// {
-//     switch (op)
-//     {
-//         case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV:        // Arithmetic
-//         {
-//             FLOAT_TYPE lv, rv;
-
-//             if (!Atom_To_Number(lhs, &lv)) return NULL;
-//             if (!Atom_To_Number(rhs, &rv)) return NULL;
-
-//             FLOAT_TYPE r = 0.0;
-
-//             switch (op)
-//             {
-//                 case OP_ADD: r = lv + rv; break;
-//                 case OP_SUB: r = lv - rv; break;
-//                 case OP_MUL: r = lv * rv; break;
-//                 default:
-//                 {
-//                     if (rv == 0.0) { return POST_ERROR("divide by zero"); }
-
-//                     r = lv / rv;
-//                     break;
-//                 }
-//             }
-//             return eval_from_float(context, r);
-//         }
-//         case OP_MOD:
-//         {
-//             int64_t lv, rv;
-//             if (!Atom_To_I64(lhs, &lv)) return NULL;
-//             if (!Atom_To_I64(rhs, &rv)) return NULL;
-
-//             if (rv == 0) { return POST_ERROR("modulo by zero"); }
-
-//             return eval_from_i64(context, lv % rv);       // 64-bit: INT32_MIN % -1 is safe
-//         }
-//         case OP_SHL: case OP_SHR:
-//         {
-//             uint32_t v, s;
-
-//             if (!Atom_To_U32(lhs, &v)) { return NULL; }
-//             if (!Atom_To_U32(rhs, &s)) { return NULL; }
-
-//             if (s >= 32) { return POST_ERROR("shift count out of range");  }
-
-//             const bool is_signed = (lhs->type == ATOM_TYPE_INT);
-
-//             atom_t *r = Atom_New(context);
-
-//             if (!r) return NULL;
-
-//             if (op == OP_SHL)                        { v <<= s;          }    // unsigned shift: no signed-overflow UB
-//             else if (is_signed && (v & 0x80000000u)) { v   = ~(~v >> s); }    // arithmetic shift: replicate the sign bit
-//             else                                     { v >>= s;          }
-
-//             if (is_signed) { r->type = ATOM_TYPE_INT;  r->data.i  = (int32_t)v; }
-//             else           { r->type = ATOM_TYPE_UINT; r->data.ui = v; }
-
-//             return r;
-//         }
-//         case OP_LT: case OP_LE: case OP_GT: case OP_GE: case OP_EQ: case OP_NE:        // Relational
-//         {
-//             FLOAT_TYPE lv, rv;
-
-//             if (!Atom_To_Number(lhs, &lv)) return NULL;
-//             if (!Atom_To_Number(rhs, &rv)) return NULL;
-
-//             bool b = false;
-
-//             switch (op)
-//             {
-//                 case OP_LT: b = (lv <  rv); break;
-//                 case OP_LE: b = (lv <= rv); break;
-//                 case OP_GT: b = (lv >  rv); break;
-//                 case OP_GE: b = (lv >= rv); break;
-//                 case OP_EQ: b = (lv == rv); break;
-//                 default:    b = (lv != rv); break;
-//             }
-//             return eval_bool(context, b);
-//         }
-//         case OP_AND: case OP_XOR: case OP_OR:
-//         {
-//             uint32_t lv, rv;
-
-//             if (!Atom_To_U32(lhs, &lv)) return NULL;
-//             if (!Atom_To_U32(rhs, &rv)) return NULL;
-
-//             uint32_t res;
-
-//             switch (op)
-//             {
-//                 case OP_AND: res = lv & rv; break;
-//                 case OP_XOR: res = lv ^ rv; break;
-//                 default:     res = lv | rv; break;
-//             }
-
-//             atom_t *r = Atom_New(context);
-
-//             if (!r) return NULL;
-
-//             if (lhs->type == ATOM_TYPE_INT && rhs->type == ATOM_TYPE_INT)
-//             {
-//                 r->type   = ATOM_TYPE_INT;
-//                 r->data.i = (int32_t)res;
-//             }
-//             else
-//             {
-//                 r->type    = ATOM_TYPE_UINT;
-//                 r->data.ui = res;
-//             }
-//             return r;
-//         }
-//         default: { return POST_ERROR("Unsupported operator %d!", op); }
-//     }
-// }
 
 
 // Types that make sense as a stored variable value.
@@ -956,8 +788,6 @@ PRIVATE const atom_t* eval_expr(context_t* context, const atom_t* atom)
     const atom_expr_t* expr = &atom->data.expr;
 
     operator_t op = expr->op;
-
-//    if (op == OP_COMMAND)              { return eval_cmd(context, expr); }
 
     if (Is_Assignment_Op(op))          { return eval_assign(context, atom); }
 

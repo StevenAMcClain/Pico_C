@@ -6,10 +6,12 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ABLE_service.h"
 #include "atom.h"
 #include "command.h"
 #include "error.h"
-#include "ABLE_service.h"
+#include "malloc_stats.h"
+#include "print.h"
 #include "variables.h"
 
 
@@ -18,6 +20,7 @@ typedef enum
     LIST_OPTION_NONE = 0,
     LIST_OPTION_CMDS,
     LIST_OPTION_SRVS,
+    LIST_OPTION_STATS,
     LIST_OPTION_VARS,
 
 } LIST_OPTION_CODE;
@@ -38,6 +41,27 @@ PRIVATE const atom_t* do_Dump_Commands(context_t* context, char** msgp, size_t* 
     return Result_CString(context, "do_Dump_Commands");
 }
 
+PRIVATE const atom_t* do_Dump_Stats(context_t* context, char** msgp, size_t* lenp, const char* glob, void* arg)
+{
+    UNUSED(arg); UNUSED(glob);
+ 
+    // char* msgp = Balloc_Top(context->heap);
+    // size_t len = Balloc_Left(context->heap);
+
+    // char** buffp = &msgp;
+    // size_t* buffsizep = &len;
+
+    BUFF_WRITER_START(msgp, lenp);
+    BUFF_WRITER_PRINTF("Heap Stats:\n");
+    BUFF_WRITER_PRINTF("  Free: %zu bytes\n", heapstat_free());
+    BUFF_WRITER_PRINTF("  Used: %zu bytes\n", heapstat_used());
+    BUFF_WRITER_PRINTF("  Largest allocatable: %zu bytes\n", heapstat_largest());
+    BUFF_WRITER_END(msgp, lenp);
+
+    return Result_CString(context, "do_Dump_Stats");
+}
+
+
 PRIVATE const atom_t* do_Dump_Variables(context_t* context, char** msgp, size_t* len, const char* glob, void* arg)
 {
     UNUSED(arg);
@@ -53,6 +77,7 @@ PRIVATE keyword_t keyword_list[] =
 { 
     {"CMDS", LIST_OPTION_CMDS,  do_Dump_Commands, "List of commands."},
     {"ATTR", LIST_OPTION_SRVS, do_Dump_Srvs_List, "List Attr Servers."},
+    {"STAT", LIST_OPTION_STATS, do_Dump_Stats, "List heap statistics."},
     {"VARS", LIST_OPTION_VARS, do_Dump_Variables, "list of variables"},
 };
 
