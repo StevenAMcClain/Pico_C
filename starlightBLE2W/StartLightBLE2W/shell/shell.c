@@ -10,7 +10,8 @@
 #include <pico/flash.h>
 #include <pico/stdlib.h>
 
-#include "BLECore.h"   // For: BLE_Set_Node_Name()
+#include "ABLE_service.h"   // For: Att_Poll_Changes()
+#include "BLECore.h"        // For: BLE_Set_Node_Name()
 #include "command.h"
 #include "error.h"
 #include "evaluator.h"
@@ -244,6 +245,8 @@ PUBLIC void Shell_Core(void)
         // Raised outside a command, so Shell_Current_Slot is CONN_NONE: output is broadcast.
     
         if (Error_Posted())   { Error_Flush("Errors:\n"); }
+
+        Att_Poll_Changes();
 
         if (Watcher_Posted()) { Watcher_Flush(); }
 

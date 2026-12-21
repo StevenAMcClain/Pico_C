@@ -13,8 +13,11 @@
 PRIVATE uint8_t unit_id = 0;
 
 
-PRIVATE bool IOSERV_Write_Bus(ATT_VALUE* att_value, uint32_t val)
+PRIVATE bool IOSERV_Write_Bus(ATT_VALUE* att_value, const uint8_t* buf, uint16_t len)
 {
+    uint32_t val;
+    if (!Att_Get_Val(&val, buf, len)) { return false; }
+
     bool result = false;
 
     if (att_value->iohandle)
@@ -45,31 +48,35 @@ PRIVATE uint16_t IOSERV_Read_Bus(ATT_VALUE* att_value, uint8_t* value, uint16_t 
 
     if (att_value->iohandle)
     {
-        uint8_t* pins = (uint8_t*)att_value->iohandle;
-        gpio_mask_t val = 0;
-
-        gpio_mask_t mask = 0x00000001;
-        int i;
-        for (i=0; i < MAX_PICOPINS; ++i)
+        if (value)
         {
-            if (*pins == BAD_PIN_NUMBER) { break; }
+            uint8_t* pins = (uint8_t*)att_value->iohandle;
+            gpio_mask_t val = 0;
 
-            val |= gpio_get(*pins) ? mask : 0;
+            gpio_mask_t mask = 0x00000001;
+            int i;
+            for (i=0; i < MAX_PICOPINS; ++i)
+            {
+                if (*pins == BAD_PIN_NUMBER) { break; }
 
-            mask <<= 1;
-            ++pins;
+                val |= gpio_get(*pins) ? mask : 0;
+
+                mask <<= 1;
+                ++pins;
+            }
+
+            if (value_len >= 4)
+            {
+                value[0] =  val;
+                value[1] = (val >> 8) & 0xFF;
+                value[2] = (val >> 16) & 0xFF;
+                value[3] = (val >> 24) & 0xFF;
+                
+                rval = 4;   // Four byte value.
+            }
+            else { POST_ERROR("Value buffer too small(%p, %d)!", value, value_len); }
         }
-
-        if (value_len >= 4)
-        {
-            value[0] =  val;
-            value[1] = (val >> 8) & 0xFF;
-            value[2] = (val >> 16) & 0xFF;
-            value[3] = (val >> 24) & 0xFF;
-            
-            rval = 4;   // Four byte value.
-        }
-        else { POST_ERROR("Value buffer too small(%p, %d)!", value, value_len); }
+        else { rval = 4; }   // Four byte value.
     }
     else { POST_ERROR("No io handle!"); }
 
@@ -79,8 +86,10 @@ PRIVATE uint16_t IOSERV_Read_Bus(ATT_VALUE* att_value, uint8_t* value, uint16_t 
 
 PRIVATE bool IOSERV_Initialize_OutBus(const char* name, uint8_t* port_pins, size_t pin_count, const char* user_desc)
 {
+    if (!Att_Values_Can_Add(name)) { return POST_ERROR("Can't add '%s'!", name ? name : "?"); }
+    
     static int next_bus = 0;
-    static uint8_t bus_pins[MAX_BUSSES][MAX_PICOPINS];
+    static uint8_t bus_pins[MAX_BUSSES][MAX_PICOPINS + 1] = {0};     // +1 for the BAD_PIN_NUMBER 
 
     if (!pin_count)               { return POST_ERROR("BUS must have at least one pin!"); }
     if (pin_count > MAX_PICOPINS) { return POST_ERROR("BUS supports max %d pins!", MAX_PICOPINS); }
@@ -124,9 +133,7 @@ PRIVATE bool IOSERV_Initialize_OutBus(const char* name, uint8_t* port_pins, size
             }
             *bptr = BAD_PIN_NUMBER;
 
-            /*ATT_VALUE* val =*/ Att_Values_Add(handle, name, IOTYPE_OUTBUS, (uintptr_t)bus, 0, 0, user_desc);
-
-            result = true;
+            result = Att_Values_Add(handle, name, IOTYPE_OUTBUS, (uintptr_t)bus, BUS_VALUE_LEN, 0, user_desc) != NULL;
         }
     }
 

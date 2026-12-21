@@ -50,6 +50,7 @@ file(GLOB_RECURSE PROJECT_SOURCES
     ${CMAKE_SOURCE_DIR}/core/*.c
     ${CMAKE_SOURCE_DIR}/commands/*.c
     ${CMAKE_SOURCE_DIR}/device/*.c
+    ${CMAKE_SOURCE_DIR}/led/*.c
     ${CMAKE_SOURCE_DIR}/lib/*.c
     ${CMAKE_SOURCE_DIR}/services/*.c
     ${CMAKE_SOURCE_DIR}/shell/*.c
@@ -110,6 +111,8 @@ add_executable(StartLightBLE2W
     device/psram.c
     device/ws2812.c
 
+    led/palette.c
+
     lib/balloc.c
     lib/config.c
     lib/debug.c
@@ -133,6 +136,9 @@ add_executable(StartLightBLE2W
     shell/lexer.c
     shell/operator.c
     shell/parser.c
+    shell/pattern_executor.c
+    shell/pattern_lexer.c
+    shell/pattern_parser.c
     shell/print.c
     shell/shell.c
     shell/var_list.c
@@ -178,6 +184,7 @@ target_include_directories(StartLightBLE2W PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}/commands
         ${CMAKE_CURRENT_LIST_DIR}/core
         ${CMAKE_CURRENT_LIST_DIR}/device
+        ${CMAKE_CURRENT_LIST_DIR}/led
         ${CMAKE_CURRENT_LIST_DIR}/lib
         ${CMAKE_CURRENT_LIST_DIR}/services
         ${CMAKE_CURRENT_LIST_DIR}/shell

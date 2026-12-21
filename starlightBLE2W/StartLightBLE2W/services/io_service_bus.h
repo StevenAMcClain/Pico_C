@@ -5,6 +5,8 @@
 
 #include "ABLE_service.h"
 
+#define BUS_VALUE_LEN 4
+
 #define MAX_BUSSES 4
 
 extern ioserv_function_t IOServ_Output_Bus;

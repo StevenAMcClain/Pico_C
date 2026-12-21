@@ -1,4 +1,5 @@
 // File: lexer.h
+// Recursive $variable expansion is handled transparently by lexer.c.
 
 #ifndef LEXER_H
 #define LEXER_H

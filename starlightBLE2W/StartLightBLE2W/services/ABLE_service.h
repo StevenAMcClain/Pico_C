@@ -69,7 +69,7 @@ typedef struct att_value_t
                               // OUTBUS:       pointer to array of pins (uint8_t*)
                               // LED:          packed 32-bit RGBW pin map
                               // STRIP:        pin number
-                              // 0 means no hardware is associated.
+                              // 0 is a valid pin (GP0). For OUTBUS it is a pointer, never NULL when in use.
 
     uint16_t value_len;       // Length of the value buffer (if used).
                               // Most I/O types do not store a value here; they
@@ -79,6 +79,8 @@ typedef struct att_value_t
                               // Typically 0 for dynamic I/O characteristics.
                               // Used only if the characteristic maintains state.
 
+    volatile uint32_t cccd_notify;      // Bit n set = the client in slot n has notifications enabled on this value.
+                                        // Written on core 0 (ATT write, connect, disconnect), read from either core.
     char name[MAX_WORD_SIZE];
                               // Human-readable name for debugging/logging.
                               // Example: "PIN15", "LED0", "BUS1".
@@ -127,13 +129,18 @@ extern uint16_t Att_Apply_Read(handle_t handle, uint8_t* buffer, uint16_t buffer
 
 extern bool Att_Apply_Write(handle_t handle, const uint8_t* buffer, uint16_t buffer_size);
 
+extern bool Att_Values_Can_Add(const char* name);
+
+// Core 1 only. Passes pending writes on to the shell's watchers.
+extern void Att_Poll_Changes(void);
+
 
 typedef struct ioserv_function
 {
     const char* name;
     bool     (*init) (const char* name, uint8_t* port_pins, size_t pin_count, const char* desc);
     uint16_t (*read) (ATT_VALUE* att_value, uint8_t* value, uint16_t value_len);
-    bool     (*write)(ATT_VALUE* att_value, uint32_t val);
+    bool     (*write)(ATT_VALUE* att_value, const uint8_t* buffer, uint16_t buffer_size);
 
 } ioserv_function_t;
 
@@ -145,6 +152,9 @@ extern uint32_t Att_Value_Notify_Mask(const ATT_VALUE* v);
 
 // Post to every client that enabled notifications on this value.
 extern void Att_Value_Notify(const ATT_VALUE* v, const char* buffer, uint16_t size);
+
+// Extract a value from a buffer (little-endian) and store it in *valp. Returns true if successful.
+extern bool Att_Get_Val(uint32_t* valp, const uint8_t* buffer, uint16_t buffer_size);
 
 
 #endif // IO_SERVICE_H

@@ -5,6 +5,8 @@
 
 #include "ABLE_service.h"
 
+#define GPIO_VALUE_LEN 1
+
 extern ioserv_function_t IOServ_GPIO_Input;
 extern ioserv_function_t IOServ_GPIO_Output;
 

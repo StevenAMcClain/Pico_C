@@ -6,6 +6,7 @@
 #include "error.h"
 #include "ABLE_service.h"
 
+#define MAX_PINS 8
 
 typedef enum
 {
@@ -16,12 +17,6 @@ typedef enum
 
 } LIST_OPTION_CODE;
 
-    //      if (match_word(configp,    "IN", 2)) { type = IOTYPE_INPUT;    }
-    // else if (match_word(configp,   "OUT", 3)) { type = IOTYPE_OUTPUT;   }
-    // else if (match_word(configp,   "PWM", 3)) { type = IOTYPE_PWM;   }
-    // else if (match_word(configp,  "OBUS", 4)) { type = IOTYPE_OUTBUS;  }
-    // else if (match_word(configp,   "LED", 3)) { type = IOTYPE_LED;   }
-    // else if (match_word(configp, "STRIP", 5)) { type = IOTYPE_STRIP; }
 
 //---------------------------------------------------------------------------------------------------------------------------------------
 //
@@ -35,12 +30,12 @@ PRIVATE void setup_service(context_t* context, keyword_t* key)   //,    ** msgp,
 
 PRIVATE keyword_t keyword_list[] = 
 { 
-    {"IN",    IOTYPE_INPUT,  setup_service, "GPIO Input pin."},
-    {"OUT",   IOTYPE_OUTPUT, setup_service, "GPIO Output pin."},
-    {"PWM",   IOTYPE_PWM,    setup_service, "PIN with PWM on it."},
-    {"OBUS",  IOTYPE_OUTBUS, setup_service, "Output buss."},
-    {"LED",   IOTYPE_LED,    setup_service, "LED with up to four PWMS."},
-    {"STRIP", IOTYPE_STRIP,  setup_service, "Strip of LEDS"},
+    {"IN",    IOTYPE_INPUT,  setup_service, "GPIO Input pin.", 1, 1},
+    {"OUT",   IOTYPE_OUTPUT, setup_service, "GPIO Output pin.", 1, 1},
+    {"PWM",   IOTYPE_PWM,    setup_service, "PIN with PWM on it.", 1, 1},
+    {"OBUS",  IOTYPE_OUTBUS, setup_service, "Output buss.", 1, MAX_PINS},
+    {"LED",   IOTYPE_LED,    setup_service, "LED with up to four PWMS.", 4, 4},
+    {"STRIP", IOTYPE_STRIP,  setup_service, "Strip of LEDS", 2, 3},
 };
 
 PRIVATE const keyword_array_t list_keywords = { ARRAY_SIZE(keyword_list), keyword_list };
@@ -55,8 +50,6 @@ PRIVATE bool device_init(IOTYPE type, const char* name, uint8_t* port_pins, size
 
     return false;
 }
-
-#define MAX_PINS 8
 
 PRIVATE bool pin_is_ok(uint8_t pin)
 {
@@ -79,16 +72,11 @@ PUBLIC const atom_t* do_srvs_command(context_t* context, const command_t* match,
 
     if (keyword && keyword->data) 
     {
-        uint8_t expect = 0;
+        uint8_t expect = keyword->min_arity;
 
         switch (keyword->code)
         {
-            case IOTYPE_INPUT:
-            case IOTYPE_OUTPUT:
-            case IOTYPE_PWM:
-            case IOTYPE_STRIP:  { expect= 1; break; }
-            case IOTYPE_LED:    { expect= 4; break; }
-            case IOTYPE_OUTBUS: { expect= MAX_PINS; break; }
+            case IOTYPE_INPUT: case IOTYPE_OUTPUT: case IOTYPE_PWM: case IOTYPE_STRIP: case IOTYPE_LED: case IOTYPE_OUTBUS: { break; }
             default:
             {
                 if (atom && atom->type == ATOM_TYPE_WORD)

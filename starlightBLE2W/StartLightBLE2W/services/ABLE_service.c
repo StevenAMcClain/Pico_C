@@ -26,47 +26,50 @@
 
 #include "variables.h"
 
+#include <stdatomic.h>
+
+#define MAX_ATT_VALUES 30
+
+_Static_assert(MAX_ATT_VALUES <= 32, "changed_mask is a 32-bit mask");   // After the #define.
+
+PRIVATE atomic_uint_fast32_t changed_mask = 0;
 
 _Static_assert(MAX_CONNECTIONS <= 32, "cccd_notify is a 32-bit slot mask");
 
 
-#define MAX_ATT_VALUES 30
 
 PRIVATE ATT_VALUE Att_Values[MAX_ATT_VALUES] = {0};
 PRIVATE ATT_VALUE* Att_Values_LastPtr = Att_Values;
 
-// Bit n set = the client in slot n has notifications enabled on this value.
-// Indexed like Att_Values[]. Written on core 0 (ATT write, connect, disconnect), read from either core.
-PRIVATE volatile uint32_t cccd_notify[MAX_ATT_VALUES];
 
-
-PRIVATE uint16_t device_read(
-    IOTYPE type,
-    ATT_VALUE* att_value,
-    uint8_t* val,
-    size_t val_len)
+PRIVATE uint16_t device_read(IOTYPE type, ATT_VALUE* att_value, uint8_t* val, size_t val_len)
 {
     const ioserv_function_t* device = io_service_get_device(type);
 
-    if (device && device->read)
-    {
-        return device->read(att_value, val, val_len);
-    }
+    if (device && device->read) { return device->read(att_value, val, val_len); }
 
     return 0;
 }
 
 
-PRIVATE bool device_write(IOTYPE type, ATT_VALUE* att_value, uint32_t val)
+PRIVATE bool device_write(IOTYPE type, ATT_VALUE* att_value, const uint8_t* buffer, uint16_t buffer_size)
 {
     const ioserv_function_t* device = io_service_get_device(type);
 
-    if (device && device->write)
-    {
-        return device->write(att_value, val);
-    }
+    if (device && device->write) { return device->write(att_value, buffer, buffer_size); }
 
     return false;
+}
+
+// Send the current value to every subscribed client.
+PRIVATE void att_notify_subscribers(ATT_VALUE* att)
+{
+    if (!Att_Value_Notify_Mask(att)) { return; }
+
+    uint8_t buffer[4] = {0};
+    uint16_t count = device_read(att->type, att, buffer, att->value_len);
+
+    if (count) { Att_Value_Notify(att, (const char*)buffer, count); }
 }
 
 
@@ -76,16 +79,33 @@ PRIVATE ATT_VALUE* Att_Values_Find(handle_t handle)
 
     while (ptr < Att_Values_LastPtr)
     {
-        if ((handle == ptr->handle)
-         || (handle == (ptr->handle + 1)))
-        {
-            return ptr;
-        }
-
+        if ((handle == ptr->handle) || (handle == (ptr->handle + 1))) { return ptr; }
         ptr++;
     }
 
     return NULL;
+}
+
+
+PUBLIC bool Att_Values_Can_Add(const char* name)
+{
+    return name && *name
+        && Att_Values_LastPtr < Att_Values + MAX_ATT_VALUES
+        && !Var_Get(name);      // No duplicate names.
+}
+
+
+PUBLIC bool Att_Get_Val(uint32_t* valp, const uint8_t* buffer, uint16_t buffer_size)
+{
+         if (buffer_size == 1) { *valp = BUILD_VAL(buffer); }
+    else if (buffer_size == 2) { *valp = BUILD_2_VAL(buffer); }
+    else if (buffer_size == 4) { *valp = BUILD_4_VAL(buffer); }
+    else
+    {
+        POST_ERROR("invalid len expect 1,2,4 got %d", buffer_size);
+        return false;
+    }
+    return true;
 }
 
 
@@ -113,17 +133,8 @@ PRIVATE bool att_value_width(const ATT_VALUE* att, uint16_t* width)
 
     switch (att->value_len)
     {
-        case 1:
-        case 2:
-        case 4:
-            *width = att->value_len;
-            return true;
-
-        default:
-            return POST_ERROR(
-                "Invalid value length %u for '%s'!",
-                att->value_len,
-                att->name);
+        case 1: case 2: case 4: { *width = att->value_len; return true; }
+        default: { return POST_ERROR("Invalid value length %u for '%s'!", att->value_len, att->name); }
     }
 }
 
@@ -140,11 +151,7 @@ PRIVATE atom_t* Att_Var_Get(struct variable* var)
 
     uint8_t buffer[4] = {0};
 
-    uint16_t count = device_read(
-        att->type,
-        att,
-        buffer,
-        width);
+    uint16_t count = device_read(att->type, att, buffer, width);
 
     if (count != width)
     {
@@ -185,12 +192,25 @@ PRIVATE atom_t* Att_Var_Get(struct variable* var)
 }
 
 
+// Core 1 only. Passes pending writes on to the shell's watchers.
+PUBLIC void Att_Poll_Changes(void)
+{
+    uint32_t mask = atomic_exchange(&changed_mask, 0);
+
+    for (size_t i = 0; mask; ++i, mask >>= 1)
+    {
+        if (!(mask & 1u)) { continue; }
+
+        variable_t* var = Var_Get(Att_Values[i].name);
+
+        if (var && Att_Var_Get(var)) { Var_Notify(var); }
+    }
+}
+
+
 PRIVATE bool Att_Var_Set(struct variable* var, const atom_t* value)
 {
-    if (!var || !var->user_data || !value)
-    {
-        return POST_ERROR("Invalid ATT variable assignment!");
-    }
+    if (!var || !var->user_data || !value) { return POST_ERROR("Invalid ATT variable assignment!"); }
 
     ATT_VALUE* att = var->user_data;
 
@@ -199,33 +219,20 @@ PRIVATE bool Att_Var_Set(struct variable* var, const atom_t* value)
     if (!att_value_width(att, &width)) { return false; }
 
     // Do not permit negative signed values to wrap around.
-    if (value->type == ATOM_TYPE_INT &&
-        value->data.i < 0)
-    {
-        return POST_ERROR("Negative value assigned to '%s'!", att->name);
-    }
+    //
+    if (value->type == ATOM_TYPE_INT && value->data.i < 0) { return POST_ERROR("Negative value assigned to '%s'!", att->name); }
 
     uint32_t val;
 
-    if (!Atom_To_U32(value, &val))
-    {
-        return POST_ERROR("Invalid numeric value for '%s'!", att->name);
-    }
+    if (!Atom_To_U32(value, &val))          { return POST_ERROR("Invalid numeric value for '%s'!", att->name); }
+    if (width == 1 && val > UINT8_MAX)      { return POST_ERROR("Value out of range for '%s'!", att->name); }
+    if (width == 2 && val > UINT16_MAX)     { return POST_ERROR("Value out of range for '%s'!", att->name); }
 
-    if (width == 1 && val > UINT8_MAX)
-    {
-        return POST_ERROR("Value out of range for '%s'!", att->name);
-    }
+    if (att->type == IOTYPE_PWM && val > 1000) { return POST_ERROR("Value out of range for '%s'!", att->name); }
 
-    if (width == 2 && val > UINT16_MAX)
-    {
-        return POST_ERROR("Value out of range for '%s'!", att->name);
-    }
-
-    if (!device_write(att->type, att, val))
-    {
-        return POST_ERROR("Device write failed for '%s'!", att->name);
-    }
+    uint8_t bytes[4] = { val, val >> 8, val >> 16, val >> 24 };
+ 
+    if (!device_write(att->type, att, bytes, width)) { return POST_ERROR("Device write failed for '%s'!", att->name); }
 
     // Update the cached atom so Var_Update() can notify watchers.
     var->atom.flags = ATOM_FLAG_NONE;
@@ -242,19 +249,14 @@ PRIVATE bool Att_Var_Set(struct variable* var, const atom_t* value)
         var->atom.data.ui = val;
     }
 
+    att_notify_subscribers(att);
+
     return true;
 }
 
 
 
-PUBLIC ATT_VALUE* Att_Values_Add(
-    handle_t handle,
-    const char* name,
-    IOTYPE type,
-    uintptr_t iohandle,
-    uint16_t value_len,
-    uintptr_t value,
-    const char* desc)
+PUBLIC ATT_VALUE* Att_Values_Add(handle_t handle, const char* name, IOTYPE type, uintptr_t iohandle, uint16_t value_len, uintptr_t value, const char* desc)
 {
     ATT_VALUE* ptr = NULL;
 
@@ -316,65 +318,24 @@ PUBLIC const ioserv_function_t* io_service_get_device(IOTYPE type)
 }
 
 
-PUBLIC bool Att_Apply_Write(
-    handle_t handle,
-    const uint8_t* buffer,
-    uint16_t buffer_size)
+PUBLIC bool Att_Apply_Write(handle_t handle, const uint8_t* buffer, uint16_t buffer_size)
 {
     ATT_VALUE* att_value = Att_Values_Find(handle);
 
-    if (!att_value)
+    if (!att_value) { return POST_ERROR("no att_value!"); }
+
+    if (handle != att_value->handle) { return false; }      // CCCDs are handled per slot in IO_Service_Write().
+
+    bool ok = device_write(att_value->type, att_value, buffer, buffer_size);
+
+    if (!ok) { POST_ERROR("can't handle iotype %d!\n", att_value->type); }
+
+    if (ok)
     {
-        return POST_ERROR("no att_value!");
-//        return false;
+        att_notify_subscribers(att_value);
+        atomic_fetch_or(&changed_mask, 1u << (att_value - Att_Values));
     }
 
-    if (handle != att_value->handle)
-    {
-        return false; // CCCDs are handled per slot in IO_Service_Write().
-    }
-
-    uint32_t val;
-
-         if (buffer_size == 1) { val = BUILD_VAL(buffer); }
-    else if (buffer_size == 2) { val = BUILD_2_VAL(buffer); }
-    else if (buffer_size == 4) { val = BUILD_4_VAL(buffer); }
-    else
-    {
-        POST_ERROR("invalid len expect 1,2,4 got %d", buffer_size);
-        return false;
-    }
-
-    bool ok = device_write(att_value->type, att_value, val);
-
-    if (!ok)
-    {
-        POST_ERROR("can't handle iotype %d!\n", att_value->type);
-    }
-
-if (ok)
-{
-    variable_t* var = Var_Get(att_value->name);
-
-    if (var)
-    {
-        var->atom.flags = ATOM_FLAG_NONE;
-        var->atom.next  = 0;
-
-        if (att_value->value_len == 1)
-        {
-            var->atom.type = ATOM_TYPE_BYTE;
-            var->atom.data.b = (uint8_t)val;
-        }
-        else
-        {
-            var->atom.type = ATOM_TYPE_UINT;
-            var->atom.data.ui = val;
-        }
-
-        Var_Notify(var);
-    }
-}
     return ok;
 }
 
@@ -495,96 +456,51 @@ PUBLIC bool IO_Service_Handle_Match(uint16_t handle)
 }
 
 
-PUBLIC int IO_Service_Write(
-    int slot,
-    handle_t handle,
-    uint16_t transaction_mode,
-    uint16_t offset,
-    uint8_t* buffer,
-    uint16_t buffer_size)
+PUBLIC int IO_Service_Write(int slot, handle_t handle, uint16_t transaction_mode, uint16_t offset, uint8_t* buffer, uint16_t buffer_size)
 {
     UNUSED(transaction_mode);
     UNUSED(offset);
 
     ATT_VALUE* v = Att_Values_Find(handle);
 
-    if (!v)
-    {
-        return ATT_ERROR_ATTRIBUTE_NOT_FOUND;
-    }
+    if (!v) { return ATT_ERROR_ATTRIBUTE_NOT_FOUND; }
 
-    if (handle == v->handle)
-    {
-        return Att_Apply_Write(handle, buffer, buffer_size)
-             ? ATT_ERROR_SUCCESS
-             : ATT_ERROR_VALUE_NOT_ALLOWED;
-    }
+    if (handle == v->handle) { return Att_Apply_Write(handle, buffer, buffer_size) ? ATT_ERROR_SUCCESS : ATT_ERROR_VALUE_NOT_ALLOWED; }
 
     // CCCD write, per connection.
     // Accept a 1-byte write (high byte 0) because some stacks send it.
-    if (slot < 0 || slot >= MAX_CONNECTIONS)
-    {
-        return ATT_ERROR_UNLIKELY_ERROR;
-    }
+    if (slot < 0 || slot >= MAX_CONNECTIONS) { return ATT_ERROR_UNLIKELY_ERROR; }
 
-    if (!buffer || buffer_size < 1)
-    {
-        return ATT_ERROR_INVALID_ATTRIBUTE_VALUE_LENGTH;
-    }
+    if (!buffer || buffer_size < 1) { return ATT_ERROR_INVALID_ATTRIBUTE_VALUE_LENGTH; }
 
-    uint16_t cccd =
-        buffer[0] |
-        (buffer_size >= 2 ? (uint16_t)(buffer[1] << 8) : 0);
+    uint16_t cccd = buffer[0] | (buffer_size >= 2 ? (uint16_t)(buffer[1] << 8) : 0);
 
     uint32_t bit = 1u << slot;
     size_t i = (size_t)(v - Att_Values);
 
-    if (cccd & 0x0001)
-    {
-        cccd_notify[i] |= bit;
-    }
-    else
-    {
-        cccd_notify[i] &= ~bit;
-    }
+    if (cccd & 0x0001) { Att_Values[i].cccd_notify |= bit; }
+    else               { Att_Values[i].cccd_notify &= ~bit; }
 
-    DBG(0, DEBUG_BLESERVICE,
-        "CCCD write slot %d handle 0x%x = 0x%04x\n",
-        slot, handle, cccd);
+    DBG(0, DEBUG_BLESERVICE, "CCCD write slot %d handle 0x%x = 0x%04x\n", slot, handle, cccd);
 
     return ATT_ERROR_SUCCESS;
 }
 
 
-PUBLIC uint16_t IO_Service_Read(
-    int slot,
-    handle_t handle,
-    uint16_t offset,
-    uint8_t* buffer,
-    uint16_t buffer_size)
+PUBLIC uint16_t IO_Service_Read(int slot, handle_t handle, uint16_t offset, uint8_t* buffer, uint16_t buffer_size)
 {
     UNUSED(offset);
 
     ATT_VALUE* v = Att_Values_Find(handle);
 
-    if (!v)
-    {
-        return 0;
-    }
+    if (!v) { return 0; }
 
-    if (handle == v->handle)
-    {
-        return Att_Apply_Read(handle, buffer, buffer_size);
-    }
+    if (handle == v->handle) { return Att_Apply_Read(handle, buffer, buffer_size); }
 
     // CCCD read: 2 bytes, little-endian. 0x0001 = notifications on.
-    bool on = (slot >= 0 && slot < MAX_CONNECTIONS)
-           && (cccd_notify[v - Att_Values] & (1u << slot));
+    bool on = (slot >= 0 && slot < MAX_CONNECTIONS) && (Att_Values[v - Att_Values].cccd_notify & (1u << slot));
 
-    if (buffer && buffer_size >= 2)
-    {
-        little_endian_store_16(buffer, 0, on ? 0x0001 : 0x0000);
-    }
+    if (buffer && buffer_size >= 2) { little_endian_store_16(buffer, 0, on ? 0x0001 : 0x0000); }
 
     return 2;
 }
@@ -594,14 +510,11 @@ PUBLIC uint16_t IO_Service_Read(
 // so a new client starts unsubscribed.
 PUBLIC void IO_Service_Reset(int slot)
 {
-    if (slot < 0 || slot >= MAX_CONNECTIONS)
-    {
-        return;
-    }
+    if (slot < 0 || slot >= MAX_CONNECTIONS) { return; }
 
-    for (size_t i = 0; i < MAX_ATT_VALUES; ++i)
+    for (size_t i = 0; i < MAX_ATT_VALUES; ++i) 
     {
-        cccd_notify[i] &= ~(1u << slot);
+        Att_Values[i].cccd_notify &= ~(1u << slot);
     }
 }
 
@@ -616,15 +529,12 @@ PUBLIC void IO_Service_Initialize(void)
 
 PUBLIC uint32_t Att_Value_Notify_Mask(const ATT_VALUE* v)
 {
-    return v ? cccd_notify[v - Att_Values] : 0;
+    return v ? Att_Values[v - Att_Values].cccd_notify : 0;
 }
 
 
 // Post to every client that enabled notifications on this value.
-PUBLIC void Att_Value_Notify(
-    const ATT_VALUE* v,
-    const char* buffer,
-    uint16_t size)
+PUBLIC void Att_Value_Notify(const ATT_VALUE* v, const char* buffer, uint16_t size)
 {
     uint32_t mask = Att_Value_Notify_Mask(v);
 
@@ -646,17 +556,7 @@ PUBLIC const char* Att_Value_Type_String(ATT_VALUE* att_val)
 
         if (type <= IOTYPE_MAX)
         {
-            static const char* type_string[] =
-            {
-                "NONE",
-                "INPUT",
-                "OUTPUT",
-                "PWM",
-                "OUTBUS",
-                "LED",
-                "STRIP",
-                "MAX"
-            };
+            static const char* type_string[] = {"NONE", "INPUT", "OUTPUT", "PWM", "OUTBUS", "LED", "STRIP", "MAX"};
 
             return type_string[type];
         }
@@ -666,10 +566,7 @@ PUBLIC const char* Att_Value_Type_String(ATT_VALUE* att_val)
 }
 
 
-PUBLIC void Att_Value_Pin_List(
-    char** buffp,
-    size_t* buffsizep,
-    uint8_t* pin_list)
+PUBLIC void Att_Value_Pin_List(char** buffp, size_t* buffsizep, uint8_t* pin_list) 
 {
     char* buff = *buffp;
     size_t buffsize = *buffsizep;
@@ -678,12 +575,7 @@ PUBLIC void Att_Value_Pin_List(
 
     while (*pin_list != BAD_PIN_NUMBER && buffsize)
     {
-        snprintf(
-            buff,
-            buffsize,
-            "%d%s",
-            *pin_list,
-            *(pin_list + 1) == BAD_PIN_NUMBER ? "" : ", ");
+        snprintf(buff, buffsize, "%d%s", *pin_list, *(pin_list + 1) == BAD_PIN_NUMBER ? "" : ", ");
 
         size_t len = strlen(buff);
         buff += len;
@@ -713,26 +605,16 @@ PUBLIC void Dump_Srvs_List(char** buffp, size_t* buffsizep)
 
             snprintf(buff, buffsize, "\nStart.\n");
 
-            size_t len = strlen(buff);
-            buff += len;
-            buffsize -= len;
+            size_t len = strlen(buff); buff += len; buffsize -= len;
 
             while (ptr < Att_Values_LastPtr)
             {
                 IOTYPE type = ptr->type;
                 const char* type_name = Att_Value_Type_String(ptr);
 
-                snprintf(
-                    buff,
-                    buffsize,
-                    "%s\t%s\th= %2.2X, ",
-                    ptr->name,
-                    type_name,
-                    ptr->handle);
+                snprintf(buff, buffsize, "%s\t%s\th= %2.2X, ", ptr->name, type_name, ptr->handle);
 
-                len = strlen(buff);
-                buff += len;
-                buffsize -= len;
+                len = strlen(buff); buff += len; buffsize -= len;
 
                 switch (type)
                 {
@@ -751,10 +633,7 @@ PUBLIC void Dump_Srvs_List(char** buffp, size_t* buffsizep)
                         char* xbuff = pbuff;
                         size_t xbuffsize = sizeof(pbuff);
 
-                        Att_Value_Pin_List(
-                            &xbuff,
-                            &xbuffsize,
-                            bus_pins);
+                        Att_Value_Pin_List(&xbuff, &xbuffsize, bus_pins);
 
                         snprintf(buff, buffsize, "pins(%s)", pbuff);
                         break;
@@ -769,14 +648,7 @@ PUBLIC void Dump_Srvs_List(char** buffp, size_t* buffsizep)
                         uint8_t blue_val  = (val >> 16) & 0xFF;
                         uint8_t white_val = (val >> 24) & 0xFF;
 
-                        snprintf(
-                            buff,
-                            buffsize,
-                            "r %d g %d b %d w %d",
-                            red_val,
-                            green_val,
-                            blue_val,
-                            white_val);
+                        snprintf(buff, buffsize, "r %d g %d b %d w %d", red_val, green_val, blue_val, white_val);
                         break;
                     }
 
@@ -786,57 +658,32 @@ PUBLIC void Dump_Srvs_List(char** buffp, size_t* buffsizep)
                         break;
                     }
 
-                    default:
-                    {
-                        POST_ERROR("Unknown type %d!", type);
-                        break;
-                    }
+                    default: { POST_ERROR("Unknown type %d!", type); break; }
                 }
 
-                len = strlen(buff);
-                buff += len;
-                buffsize -= len;
+                len = strlen(buff); buff += len; buffsize -= len;
 
                 uint32_t notify_mask = Att_Value_Notify_Mask(ptr);
 
                 if (notify_mask)
                 {
-                    snprintf(
-                        buff,
-                        buffsize,
-                        ", notify(0x%lX)",
-                        (unsigned long)notify_mask); // Bit n = slot n.
+                    snprintf(buff, buffsize, ", notify(0x%lX)", (unsigned long)notify_mask);        // Bit n = slot n. 
 
-                    len = strlen(buff);
-                    buff += len;
-                    buffsize -= len;
+                    len = strlen(buff); buff += len; buffsize -= len;
                 }
 
                 if (*ptr->desc)
                 {
-                    snprintf(
-                        buff,
-                        buffsize,
-                        ", desc(%s)",
-                        ptr->desc);
+                    snprintf(buff, buffsize, ", desc(%s)", ptr->desc);
 
-                    len = strlen(buff);
-                    buff += len;
-                    buffsize -= len;
+                    len = strlen(buff); buff += len; buffsize -= len;
                 }
 
-                *buff++ = '\n';
-                --buffsize;
-                *buff = 0;
-
+                if (buffsize > 1) { *buff++ = '\n'; --buffsize; *buff = 0; }
                 ptr++;
             }
-
-            len = strlen(buff);
-            buff += len;
-            buffsize -= len;
+            len = strlen(buff); buff += len; buffsize -= len;
         }
-
         *buffp = buff;
         *buffsizep = buffsize;
     }

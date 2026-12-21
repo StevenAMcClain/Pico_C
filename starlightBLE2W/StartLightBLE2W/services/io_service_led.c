@@ -13,23 +13,25 @@ PRIVATE uint8_t unit_id = 0;
 
 PRIVATE uint16_t scale_255_to_1000(uint8_t x)
 {
-    return (uint16_t)((x * 1000 + 127) >> 8);   // divide by 256 instead of 255
+    return (uint16_t)((x * 1000 + 127) / 255);
 }
 
 
 PRIVATE uint8_t scale_1000_to_255(uint16_t x)
 {
-    // clamp input to valid range
-    if (x > 1000) x = 1000;
+    if (x > 1000) { x = 1000; }    // clamp input to valid range
 
-    // inverse of (x * 1000) >> 8
-    // y = (x * 256) / 1000, with rounding
-    return (uint8_t)((x * 256 + 500) / 1000);
+    // inverse of (x * 1000) / 255
+    // y = (x * 255) / 1000, with rounding
+    return (uint8_t)((x * 255 + 500) / 1000);
 }
 
 
-PRIVATE bool IOSERV_Write_Led(ATT_VALUE* att_value, uint32_t val)
+PRIVATE bool IOSERV_Write_Led(ATT_VALUE* att_value, const uint8_t* buf, uint16_t len)
 {
+    uint32_t val;
+    if (!Att_Get_Val(&val, buf, len)) { return false; }
+    
     bool result = false;
 
     if (att_value->iohandle)
@@ -96,56 +98,38 @@ PRIVATE uint16_t IOSERV_Read_Led(ATT_VALUE* att_value, uint8_t* value, uint16_t 
 
 PRIVATE bool IOSERV_Initialize_Led(const char* name, uint8_t* port_pins, size_t pin_count, const char* user_desc)
 {
-    UNUSED(pin_count);
+    if (!Att_Values_Can_Add(name)) { return POST_ERROR("Can't add '%s'!", name ? name : "?"); }
 
-    bool result = false;
-
+    uint8_t pins[NUM_LED_PINS];             // [red, green, blue, white]
+    uint32_t led_pins = 0;                  // The same four pins, packed.
     int reserved = 0;
 
-    int i;
-    for (i=0; i < NUM_LED_PINS; ++i)
+    for (size_t i = 0; i < NUM_LED_PINS; ++i)
     {
-        uint8_t port_pin = port_pins[i];
-        
-        if (port_pin != BAD_PIN_NUMBER)
+        pins[i] = (i < pin_count) ? port_pins[i] : BAD_PIN_NUMBER;
+        led_pins |= (uint32_t)pins[i] << (8 * i);
+
+        if (pins[i] != BAD_PIN_NUMBER && PicoPin_isReserved(&Pico_Pins, pins[i]))
         {
-            if (PicoPin_isReserved(&Pico_Pins, port_pin))
-            {
-                POST_ERROR("Pin %d is already reserved!", port_pin);
-                ++reserved;
-            }
+            POST_ERROR("Pin %d is already reserved!", pins[i]);
+            ++reserved;
         }
     }
 
-    if (!reserved)
+    if (reserved) { return false; }
+
+    handle_t handle = New_Characteristic(name, CAN_WRITE, 0, 0, 0, IOTYPE_LED, unit_id++);
+
+    for (size_t i = 0; i < NUM_LED_PINS; ++i)
     {
-        handle_t handle = New_Characteristic(name, CAN_WRITE, 0, 0, 0, IOTYPE_LED, unit_id++);
-
-        // Encoded as 4 bytes with pin numbers for [red, green, blue, white].
-        //
-        uint32_t led_pins = port_pins[0] | (port_pins[1] << 8) | (port_pins[2] << 16) | (port_pins[3] << 24);
-
-        DBG(0, DEBUG_BLESERVICE, "Pins ");
-
-        for (i=0; i < NUM_LED_PINS; ++i)
+        if (pins[i] != BAD_PIN_NUMBER)
         {
-            uint8_t port_pin = port_pins[i];
-
-            if (port_pin != BAD_PIN_NUMBER)
-            {
-                PicoPin_Reserve(&Pico_Pins, port_pin);
-                PicoPWM_Initialize(port_pin, USE_GAMMA);
-                // printf("%d ", port_pin);
-            }
+            PicoPin_Reserve(&Pico_Pins, pins[i]);
+            PicoPWM_Initialize(pins[i], USE_GAMMA);
         }
-        // printf("\n");
-
-        /*ATT_VALUE* val =*/ Att_Values_Add(handle, name, IOTYPE_LED, (uintptr_t)led_pins, LED_VALUE_LEN, 0, user_desc);
-
-        result = true;
     }
 
-    return result;
+    return Att_Values_Add(handle, name, IOTYPE_LED, (uintptr_t)led_pins, LED_VALUE_LEN, 0, user_desc) != NULL;
 }
 
 

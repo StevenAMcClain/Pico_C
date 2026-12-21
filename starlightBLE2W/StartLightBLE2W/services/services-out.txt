@@ -1,0 +1,1816 @@
+Combined source listing for: W:\Dropbox\Pico_C\starlightBLE2W\StartLightBLE2W\services
+================================================================================
+
+
+================================================================================
+FILE: ABLE_service.c
+================================================================================
+
+
+// File: ABLE_service.c
+
+#include "common.h"
+#include "ABLE_service.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <bluetooth.h>
+#include <ble/att_db_util.h>
+
+// #include "config.h"
+#include "conn.h"
+#include "error.h"
+#include "notifier.h"
+#include "picopins.h"
+#include "variables.h"
+
+#include "io_service_bus.h"
+#include "io_service_gpio.h"
+#include "io_service_led.h"
+#include "io_service_pwm.h"
+#include "io_service_strip.h"
+
+#include "variables.h"
+
+#include <stdatomic.h>
+
+#define MAX_ATT_VALUES 30
+
+_Static_assert(MAX_ATT_VALUES <= 32, "changed_mask is a 32-bit mask");   // After the #define.
+
+PRIVATE atomic_uint_fast32_t changed_mask = 0;
+
+_Static_assert(MAX_CONNECTIONS <= 32, "cccd_notify is a 32-bit slot mask");
+
+
+
+PRIVATE ATT_VALUE Att_Values[MAX_ATT_VALUES] = {0};
+PRIVATE ATT_VALUE* Att_Values_LastPtr = Att_Values;
+
+
+PRIVATE uint16_t device_read(IOTYPE type, ATT_VALUE* att_value, uint8_t* val, size_t val_len)
+{
+    const ioserv_function_t* device = io_service_get_device(type);
+
+    if (device && device->read) { return device->read(att_value, val, val_len); }
+
+    return 0;
+}
+
+
+PRIVATE bool device_write(IOTYPE type, ATT_VALUE* att_value, const uint8_t* buffer, uint16_t buffer_size)
+{
+    const ioserv_function_t* device = io_service_get_device(type);
+
+    if (device && device->write) { return device->write(att_value, buffer, buffer_size); }
+
+    return false;
+}
+
+// Send the current value to every subscribed client.
+PRIVATE void att_notify_subscribers(ATT_VALUE* att)
+{
+    if (!Att_Value_Notify_Mask(att)) { return; }
+
+    uint8_t buffer[4] = {0};
+    uint16_t count = device_read(att->type, att, buffer, att->value_len);
+
+    if (count) { Att_Value_Notify(att, (const char*)buffer, count); }
+}
+
+
+PRIVATE ATT_VALUE* Att_Values_Find(handle_t handle)
+{
+    ATT_VALUE* ptr = Att_Values;
+
+    while (ptr < Att_Values_LastPtr)
+    {
+        if ((handle == ptr->handle) || (handle == (ptr->handle + 1))) { return ptr; }
+        ptr++;
+    }
+
+    return NULL;
+}
+
+
+PUBLIC bool Att_Values_Can_Add(const char* name)
+{
+    return name && *name
+        && Att_Values_LastPtr < Att_Values + MAX_ATT_VALUES
+        && !Var_Get(name);      // No duplicate names.
+}
+
+
+PUBLIC bool Att_Get_Val(uint32_t* valp, const uint8_t* buffer, uint16_t buffer_size)
+{
+         if (buffer_size == 1) { *valp = BUILD_VAL(buffer); }
+    else if (buffer_size == 2) { *valp = BUILD_2_VAL(buffer); }
+    else if (buffer_size == 4) { *valp = BUILD_4_VAL(buffer); }
+    else
+    {
+        POST_ERROR("invalid len expect 1,2,4 got %d", buffer_size);
+        return false;
+    }
+    return true;
+}
+
+
+// The variable module is the shared name registry.
+// ATT_VALUE objects are stored in variable_t.user_data.
+//
+PUBLIC ATT_VALUE* Att_Values_Find_Name(const char* name)
+{
+    if (!name || !*name) { return NULL; }
+
+    variable_t* var = Var_Get(name);
+
+    if (!var || !(var->flags & VAR_FLAG_ATT_VALUE))
+    {
+        return NULL;
+    }
+
+    return (ATT_VALUE*)var->user_data;
+}
+
+
+PRIVATE bool att_value_width(const ATT_VALUE* att, uint16_t* width)
+{
+    if (!att || !width) { return false; }
+
+    switch (att->value_len)
+    {
+        case 1: case 2: case 4: { *width = att->value_len; return true; }
+        default: { return POST_ERROR("Invalid value length %u for '%s'!", att->value_len, att->name); }
+    }
+}
+
+
+PRIVATE atom_t* Att_Var_Get(struct variable* var)
+{
+    if (!var || !var->user_data) { return NULL; }
+
+    ATT_VALUE* att = var->user_data;
+
+    uint16_t width;
+
+    if (!att_value_width(att, &width)) { return NULL; }
+
+    uint8_t buffer[4] = {0};
+
+    uint16_t count = device_read(att->type, att, buffer, width);
+
+    if (count != width)
+    {
+        POST_ERROR("Failed to read ATT value '%s'!", att->name);
+        return NULL;
+    }
+
+    uint32_t value;
+
+    switch (width)
+    {
+        case 1:
+            value = BUILD_VAL(buffer);
+            var->atom.type = ATOM_TYPE_BYTE;
+            var->atom.data.b = (uint8_t)value;
+            break;
+
+        case 2:
+            value = BUILD_2_VAL(buffer);
+            var->atom.type = ATOM_TYPE_UINT;
+            var->atom.data.ui = value;
+            break;
+
+        case 4:
+            value = BUILD_4_VAL(buffer);
+            var->atom.type = ATOM_TYPE_UINT;
+            var->atom.data.ui = value;
+            break;
+
+        default:
+            return NULL;
+    }
+
+    var->atom.flags = ATOM_FLAG_NONE;
+    var->atom.next = 0;
+
+    return &var->atom;
+}
+
+
+// Core 1 only. Passes pending writes on to the shell's watchers.
+PUBLIC void Att_Poll_Changes(void)
+{
+    uint32_t mask = atomic_exchange(&changed_mask, 0);
+
+    for (size_t i = 0; mask; ++i, mask >>= 1)
+    {
+        if (!(mask & 1u)) { continue; }
+
+        variable_t* var = Var_Get(Att_Values[i].name);
+
+        if (var && Att_Var_Get(var)) { Var_Notify(var); }
+    }
+}
+
+
+PRIVATE bool Att_Var_Set(struct variable* var, const atom_t* value)
+{
+    if (!var || !var->user_data || !value) { return POST_ERROR("Invalid ATT variable assignment!"); }
+
+    ATT_VALUE* att = var->user_data;
+
+    uint16_t width;
+
+    if (!att_value_width(att, &width)) { return false; }
+
+    // Do not permit negative signed values to wrap around.
+    //
+    if (value->type == ATOM_TYPE_INT && value->data.i < 0) { return POST_ERROR("Negative value assigned to '%s'!", att->name); }
+
+    uint32_t val;
+
+    if (!Atom_To_U32(value, &val))          { return POST_ERROR("Invalid numeric value for '%s'!", att->name); }
+    if (width == 1 && val > UINT8_MAX)      { return POST_ERROR("Value out of range for '%s'!", att->name); }
+    if (width == 2 && val > UINT16_MAX)     { return POST_ERROR("Value out of range for '%s'!", att->name); }
+
+    if (att->type == IOTYPE_PWM && val > 1000) { return POST_ERROR("Value out of range for '%s'!", att->name); }
+
+    uint8_t bytes[4] = { val, val >> 8, val >> 16, val >> 24 };
+ 
+    if (!device_write(att->type, att, bytes, width)) { return POST_ERROR("Device write failed for '%s'!", att->name); }
+
+    // Update the cached atom so Var_Update() can notify watchers.
+    var->atom.flags = ATOM_FLAG_NONE;
+    var->atom.next = 0;
+
+    if (width == 1)
+    {
+        var->atom.type = ATOM_TYPE_BYTE;
+        var->atom.data.b = (uint8_t)val;
+    }
+    else
+    {
+        var->atom.type = ATOM_TYPE_UINT;
+        var->atom.data.ui = val;
+    }
+
+    att_notify_subscribers(att);
+
+    return true;
+}
+
+
+
+PUBLIC ATT_VALUE* Att_Values_Add(handle_t handle, const char* name, IOTYPE type, uintptr_t iohandle, uint16_t value_len, uintptr_t value, const char* desc)
+{
+    ATT_VALUE* ptr = NULL;
+
+    if (name && *name && Att_Values_LastPtr < Att_Values + MAX_ATT_VALUES)
+    {
+        ptr = Att_Values_LastPtr++;
+
+        ptr->handle = handle;
+
+        strncpy(ptr->name, name, sizeof(ptr->name) - 1);
+        ptr->name[sizeof(ptr->name) - 1] = 0;
+
+        ptr->type = type;
+        ptr->iohandle = iohandle;
+        ptr->value_len = value_len;
+        ptr->value = value;
+
+        if (desc)
+        {
+            strncpy(ptr->desc, desc, sizeof(ptr->desc) - 1);
+            ptr->desc[sizeof(ptr->desc) - 1] = 0;
+        }
+
+        // Register the ATT value in the shared variable name registry.
+        // Var_Register creates an ATOM_TYPE_ATT_VALUE entry and stores
+        // the ATT_VALUE pointer in variable_t.user_data.
+        variable_t* var = Var_Register(name, ptr, Att_Var_Get, Att_Var_Set);
+
+        if (!var)
+        {
+            // Registration failed (for example, duplicate name or
+            // variable table full). Return the ATT slot to the pool.
+            --Att_Values_LastPtr;
+            memset(ptr, 0, sizeof(*ptr));
+            ptr = NULL;
+        }
+    }
+
+    return ptr;
+}
+
+
+PUBLIC const ioserv_function_t* io_service_get_device(IOTYPE type)
+{
+    static const ioserv_function_t* device_list[] = // must stay in one to one with IOTYPE_TYPE enum!
+    {
+        NULL,                 // IOTYPE_NONE,   // 0
+        &IOServ_GPIO_Input,   // IOTYPE_INPUT,  // 1
+        &IOServ_GPIO_Output,  // IOTYPE_OUTPUT, // 2
+        &IOServ_PWM,          // IOTYPE_PWM,    // 3
+        &IOServ_Output_Bus,   // IOTYPE_BUS,    // 4
+        &IOServ_Led,          // IOTYPE_LED,    // 5
+        &IOServ_Strip,        // IOTYPE_STRIP,  // 6
+    };
+
+    return (type > IOTYPE_NONE && type < IOTYPE_MAX)
+         ? device_list[type]
+         : NULL;
+}
+
+
+PUBLIC bool Att_Apply_Write(handle_t handle, const uint8_t* buffer, uint16_t buffer_size)
+{
+    ATT_VALUE* att_value = Att_Values_Find(handle);
+
+    if (!att_value) { return POST_ERROR("no att_value!"); }
+
+    if (handle != att_value->handle) { return false; }      // CCCDs are handled per slot in IO_Service_Write().
+
+    bool ok = device_write(att_value->type, att_value, buffer, buffer_size);
+
+    if (!ok) { POST_ERROR("can't handle iotype %d!\n", att_value->type); }
+
+    if (ok)
+    {
+        att_notify_subscribers(att_value);
+        atomic_fetch_or(&changed_mask, 1u << (att_value - Att_Values));
+    }
+
+    return ok;
+}
+
+
+PUBLIC uint16_t Att_Apply_Read(
+    handle_t handle,
+    uint8_t* buffer,
+    uint16_t buffer_size)
+{
+    ATT_VALUE* att_value = Att_Values_Find(handle);
+
+    if (!att_value)
+    {
+        POST_ERROR("no att_value!");
+        return 0;
+    }
+
+    if (handle != att_value->handle)
+    {
+        return 0; // CCCDs are handled per slot in IO_Service_Read().
+    }
+
+    uint16_t rval = device_read(
+        att_value->type,
+        att_value,
+        buffer,
+        buffer_size);
+
+    if (!rval)
+    {
+        POST_ERROR("can't handle iotype %d!\n", att_value->type);
+    }
+
+    return rval;
+}
+
+
+// -----------------------------------------------------------------------------
+// Buffers and handles
+// -----------------------------------------------------------------------------
+
+
+PRIVATE uint8_t* next_uuid(void)
+{
+    static uint8_t _uuid[16] =
+    {
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x41, 0x42, 0x4C,
+        0x45, 0x42, 0x49, 0x54,
+        0x54, 0x45, 0x43, 0x48
+    };
+
+    ++_uuid[3];
+
+    return _uuid;
+}
+
+
+PUBLIC handle_t New_Characteristic(
+    const char* name,
+    bool read_only,
+    gatt_unit_t unit,
+    gatt_format_t format,
+    gatt_exponent_t exponent,
+    IOTYPE type,
+    uint8_t unit_id)
+{
+    uint8_t* uuid = next_uuid();
+
+    handle_t handle = att_db_util_add_characteristic_uuid128(
+        uuid,
+        (read_only
+            ? 0
+            : (ATT_PROPERTY_WRITE | ATT_PROPERTY_WRITE_WITHOUT_RESPONSE))
+            | ATT_PROPERTY_READ
+            | ATT_PROPERTY_NOTIFY
+            | ATT_PROPERTY_DYNAMIC,
+        ATT_SECURITY_NONE,
+        ATT_SECURITY_NONE,
+        NULL,
+        0);
+
+    if (name && *name)
+    {
+        att_db_util_add_descriptor_uuid16(
+            GATT_CHARACTERISTIC_USER_DESCRIPTION, // UUID 0x2901
+            ATT_PROPERTY_READ,
+            ATT_SECURITY_NONE,
+            ATT_SECURITY_NONE,
+            (uint8_t*)name,
+            strlen(name));
+    }
+
+    uint8_t presentation[] =
+    {
+        format,                        // format
+        exponent,                      // exponent
+        GATT_UNIT(unit),               // unit
+        GATT_NAMESPACE_BLUETOOTH_SIG,  // namespace
+        type, unit_id                  // description
+    };
+
+    att_db_util_add_descriptor_uuid16(
+        GATT_CHARACTERISTIC_PRESENTATION_FORMAT, // UUID 0x2904
+        ATT_PROPERTY_READ,
+        ATT_SECURITY_NONE,
+        ATT_SECURITY_NONE,
+        (uint8_t*)presentation,
+        sizeof(presentation));
+
+    return handle;
+}
+
+
+PUBLIC bool IO_Service_Handle_Match(uint16_t handle)
+{
+    return (bool)Att_Values_Find(handle);
+}
+
+
+PUBLIC int IO_Service_Write(int slot, handle_t handle, uint16_t transaction_mode, uint16_t offset, uint8_t* buffer, uint16_t buffer_size)
+{
+    UNUSED(transaction_mode);
+    UNUSED(offset);
+
+    ATT_VALUE* v = Att_Values_Find(handle);
+
+    if (!v) { return ATT_ERROR_ATTRIBUTE_NOT_FOUND; }
+
+    if (handle == v->handle) { return Att_Apply_Write(handle, buffer, buffer_size) ? ATT_ERROR_SUCCESS : ATT_ERROR_VALUE_NOT_ALLOWED; }
+
+    // CCCD write, per connection.
+    // Accept a 1-byte write (high byte 0) because some stacks send it.
+    if (slot < 0 || slot >= MAX_CONNECTIONS) { return ATT_ERROR_UNLIKELY_ERROR; }
+
+    if (!buffer || buffer_size < 1) { return ATT_ERROR_INVALID_ATTRIBUTE_VALUE_LENGTH; }
+
+    uint16_t cccd = buffer[0] | (buffer_size >= 2 ? (uint16_t)(buffer[1] << 8) : 0);
+
+    uint32_t bit = 1u << slot;
+    size_t i = (size_t)(v - Att_Values);
+
+    if (cccd & 0x0001) { Att_Values[i].cccd_notify |= bit; }
+    else               { Att_Values[i].cccd_notify &= ~bit; }
+
+    DBG(0, DEBUG_BLESERVICE, "CCCD write slot %d handle 0x%x = 0x%04x\n", slot, handle, cccd);
+
+    return ATT_ERROR_SUCCESS;
+}
+
+
+PUBLIC uint16_t IO_Service_Read(int slot, handle_t handle, uint16_t offset, uint8_t* buffer, uint16_t buffer_size)
+{
+    UNUSED(offset);
+
+    ATT_VALUE* v = Att_Values_Find(handle);
+
+    if (!v) { return 0; }
+
+    if (handle == v->handle) { return Att_Apply_Read(handle, buffer, buffer_size); }
+
+    // CCCD read: 2 bytes, little-endian. 0x0001 = notifications on.
+    bool on = (slot >= 0 && slot < MAX_CONNECTIONS) && (Att_Values[v - Att_Values].cccd_notify & (1u << slot));
+
+    if (buffer && buffer_size >= 2) { little_endian_store_16(buffer, 0, on ? 0x0001 : 0x0000); }
+
+    return 2;
+}
+
+
+// Call from core 0 on connect and on disconnect,
+// so a new client starts unsubscribed.
+PUBLIC void IO_Service_Reset(int slot)
+{
+    if (slot < 0 || slot >= MAX_CONNECTIONS) { return; }
+
+    for (size_t i = 0; i < MAX_ATT_VALUES; ++i) 
+    {
+        Att_Values[i].cccd_notify &= ~(1u << slot);
+    }
+}
+
+
+PUBLIC void IO_Service_Initialize(void)
+{
+    // The variable module must already have been initialized.
+    // ATT values are registered as they are added.
+    att_db_util_add_service_uuid128(next_uuid());
+}
+
+
+PUBLIC uint32_t Att_Value_Notify_Mask(const ATT_VALUE* v)
+{
+    return v ? Att_Values[v - Att_Values].cccd_notify : 0;
+}
+
+
+// Post to every client that enabled notifications on this value.
+PUBLIC void Att_Value_Notify(const ATT_VALUE* v, const char* buffer, uint16_t size)
+{
+    uint32_t mask = Att_Value_Notify_Mask(v);
+
+    for (int i = 0; i < MAX_CONNECTIONS; ++i)
+    {
+        if (mask & (1u << i))
+        {
+            Notifier_Post_buffer(i, v->handle, buffer, size);
+        }
+    }
+}
+
+
+PUBLIC const char* Att_Value_Type_String(ATT_VALUE* att_val)
+{
+    if (att_val)
+    {
+        IOTYPE type = att_val->type;
+
+        if (type <= IOTYPE_MAX)
+        {
+            static const char* type_string[] = {"NONE", "INPUT", "OUTPUT", "PWM", "OUTBUS", "LED", "STRIP", "MAX"};
+
+            return type_string[type];
+        }
+    }
+
+    return "<?>";
+}
+
+
+PUBLIC void Att_Value_Pin_List(char** buffp, size_t* buffsizep, uint8_t* pin_list) 
+{
+    char* buff = *buffp;
+    size_t buffsize = *buffsizep;
+
+    // int count = MAX_BUS_PINS;
+
+    while (*pin_list != BAD_PIN_NUMBER && buffsize)
+    {
+        snprintf(buff, buffsize, "%d%s", *pin_list, *(pin_list + 1) == BAD_PIN_NUMBER ? "" : ", ");
+
+        size_t len = strlen(buff);
+        buff += len;
+        buffsize -= len;
+
+        ++pin_list;
+    }
+
+    *buffp = buff;
+    *buffsizep = buffsize;
+}
+
+
+PUBLIC void Dump_Srvs_List(char** buffp, size_t* buffsizep)
+{
+    if (buffp && buffsizep)
+    {
+        char* buff = *buffp;
+        size_t buffsize = *buffsizep;
+
+        if (buff && buffsize > 1)
+        {
+            *buff = 0;
+            --buffsize;
+
+            ATT_VALUE* ptr = Att_Values;
+
+            snprintf(buff, buffsize, "\nStart.\n");
+
+            size_t len = strlen(buff); buff += len; buffsize -= len;
+
+            while (ptr < Att_Values_LastPtr)
+            {
+                IOTYPE type = ptr->type;
+                const char* type_name = Att_Value_Type_String(ptr);
+
+                snprintf(buff, buffsize, "%s\t%s\th= %2.2X, ", ptr->name, type_name, ptr->handle);
+
+                len = strlen(buff); buff += len; buffsize -= len;
+
+                switch (type)
+                {
+                    case IOTYPE_INPUT:
+                    case IOTYPE_OUTPUT:
+                    case IOTYPE_PWM:
+                    {
+                        snprintf(buff, buffsize, "pin(%d)", ptr->iohandle);
+                        break;
+                    }
+
+                    case IOTYPE_OUTBUS:
+                    {
+                        uint8_t* bus_pins = (uint8_t*)ptr->iohandle;
+                        char pbuff[100] = {0};
+                        char* xbuff = pbuff;
+                        size_t xbuffsize = sizeof(pbuff);
+
+                        Att_Value_Pin_List(&xbuff, &xbuffsize, bus_pins);
+
+                        snprintf(buff, buffsize, "pins(%s)", pbuff);
+                        break;
+                    }
+
+                    case IOTYPE_LED:
+                    {
+                        uint32_t val = ptr->iohandle;
+
+                        uint8_t red_val   =  val        & 0xFF;
+                        uint8_t green_val = (val >> 8)  & 0xFF;
+                        uint8_t blue_val  = (val >> 16) & 0xFF;
+                        uint8_t white_val = (val >> 24) & 0xFF;
+
+                        snprintf(buff, buffsize, "r %d g %d b %d w %d", red_val, green_val, blue_val, white_val);
+                        break;
+                    }
+
+                    case IOTYPE_STRIP:
+                    {
+                        snprintf(buff, buffsize, "pin(%d)", ptr->iohandle);
+                        break;
+                    }
+
+                    default: { POST_ERROR("Unknown type %d!", type); break; }
+                }
+
+                len = strlen(buff); buff += len; buffsize -= len;
+
+                uint32_t notify_mask = Att_Value_Notify_Mask(ptr);
+
+                if (notify_mask)
+                {
+                    snprintf(buff, buffsize, ", notify(0x%lX)", (unsigned long)notify_mask);        // Bit n = slot n. 
+
+                    len = strlen(buff); buff += len; buffsize -= len;
+                }
+
+                if (*ptr->desc)
+                {
+                    snprintf(buff, buffsize, ", desc(%s)", ptr->desc);
+
+                    len = strlen(buff); buff += len; buffsize -= len;
+                }
+
+                if (buffsize > 1) { *buff++ = '\n'; --buffsize; *buff = 0; }
+                ptr++;
+            }
+            len = strlen(buff); buff += len; buffsize -= len;
+        }
+        *buffp = buff;
+        *buffsizep = buffsize;
+    }
+}
+
+
+// End of file: ABLE_service.c
+
+
+
+================================================================================
+FILE: ABLE_service.h
+================================================================================
+
+// File: io_service.h
+
+#ifndef IO_SERVICE_H
+#define IO_SERVICE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <btstack.h>        // For handle_t.
+
+#include "conn.h"           // For MAX_CONNECTIONS (slot numbers).
+#include "gatt.h"
+
+// Little-endian value builders. Cast first: a byte >= 0x80 shifted by 24 overflows a signed int.
+#define BUILD_VAL(value)   ((uint32_t)(value)[0])
+#define BUILD_2_VAL(value) ((uint32_t)(value)[0] | ((uint32_t)(value)[1] << 8))
+#define BUILD_4_VAL(value) ((uint32_t)(value)[0] | ((uint32_t)(value)[1] << 8) | ((uint32_t)(value)[2] << 16) | ((uint32_t)(value)[3] << 24))
+
+
+typedef enum
+{
+    IOTYPE_NONE,        // 0
+
+    IOTYPE_INPUT,       // 1
+    IOTYPE_OUTPUT,      // 2
+    IOTYPE_PWM,         // 3
+    IOTYPE_OUTBUS,      // 4
+    IOTYPE_LED,         // 5
+    IOTYPE_STRIP,       // 6
+    
+    IOTYPE_MAX          // 7
+
+} IOTYPE;
+
+    // IOTYPE_UART_TX,   // PIO
+    // IOTYPE_UART_RX,   // PIO
+    // IOTYPE_SPI_TX,    // PIO
+    // IOTYPE_SPI_RX,    // PIO
+    // IOTYPE_I2C,       // PIO
+    // IOTYPE_CAN,       // PIO
+    // IOTYPE_TICK,      // Periodic timer tick.
+    // IOTYPE_VAR,       // Named and typed variable.
+    // IOTYPE_ADC,       // Not available on Pico W.
+    // IOTYPE_DAC,       // Not available on any Pico.
+
+
+// Represents a single ATT (Attribute) entry in the dynamic I/O service table.
+// Each ATT_VALUE corresponds to one GATT characteristic that maps to a device
+// handler (GPIO, PWM, BUS, LED, STRIP). The structure stores the characteristic
+// handle, the device type, the hardware binding, and optional value storage.
+//
+// Notification subscriptions are NOT stored here. Each connection slot has its
+// own CCCD, kept per value inside ABLE_service.c. Use Att_Value_Notify_Mask()
+// to read them and Att_Value_Notify() to send.
+//
+typedef struct att_value_t
+{
+    uint16_t handle;          // GATT attribute handle assigned by BTstack.
+                              // Used to match incoming ATT read/write requests.
+
+    IOTYPE   type;            // Device type (INPUT, OUTPUT, PWM, OUTBUS, LED, STRIP).
+                              // Determines which ioserv_function_t dispatches
+                              // read/write operations for this characteristic.
+
+    uintptr_t iohandle;       // Device-specific hardware binding.
+                              // INPUT/OUTPUT: pin number (uint32_t cast to uintptr_t)
+                              // PWM:          pin number (uint32_t)
+                              // OUTBUS:       pointer to array of pins (uint8_t*)
+                              // LED:          packed 32-bit RGBW pin map
+                              // STRIP:        pin number
+                              // 0 is a valid pin (GP0). For OUTBUS it is a pointer, never NULL when in use.
+
+    uint16_t value_len;       // Length of the value buffer (if used).
+                              // Most I/O types do not store a value here; they
+                              // read/write directly from hardware.
+
+    uintptr_t value;          // Optional backing store for characteristic value.
+                              // Typically 0 for dynamic I/O characteristics.
+                              // Used only if the characteristic maintains state.
+
+    volatile uint32_t cccd_notify;      // Bit n set = the client in slot n has notifications enabled on this value.
+                                        // Written on core 0 (ATT write, connect, disconnect), read from either core.
+    char name[MAX_WORD_SIZE];
+                              // Human-readable name for debugging/logging.
+                              // Example: "PIN15", "LED0", "BUS1".
+                              // Null-terminated string.
+
+    char desc[MAX_DESCRIPTOR_SIZE];
+
+} ATT_VALUE;
+
+
+#define READ_ONLY true          // new_characteristic is read only.
+#define CAN_WRITE false         // new_characteristic can write.
+
+// -----------------------------------------------------------------------------
+// Service interface. 'slot' is the connection slot from conn.h.
+// -----------------------------------------------------------------------------
+
+extern void IO_Service_Initialize(void);
+
+extern bool IO_Service_Handle_Match(handle_t handle);
+
+// Core 0 only. Clears the slot's notification subscriptions. Call on connect and
+// on disconnect so a new client never inherits the old client's subscriptions.
+extern void IO_Service_Reset(int slot);
+
+// ATT read from the client in 'slot'. buffer may be NULL (BTstack asking for the length).
+extern uint16_t IO_Service_Read(int slot, handle_t attribute_handle, uint16_t offset, uint8_t* buffer, uint16_t buffer_size);
+
+// ATT write from the client in 'slot': a value write, or that slot's CCCD.
+extern int IO_Service_Write(int slot, handle_t attribute_handle, uint16_t transaction_mode, uint16_t offset, uint8_t* buffer, uint16_t buffer_size);
+
+extern handle_t New_Characteristic(const char* name, bool read_only, gatt_unit_t unit, gatt_format_t format, gatt_exponent_t exponent, IOTYPE type, uint8_t unit_id);
+
+extern void Dump_Srvs_List(char** buffp, size_t* buffsizep);
+
+extern ATT_VALUE* Att_Values_Add(handle_t handle, const char* name, IOTYPE type, uintptr_t iohandle, uint16_t value_len, uintptr_t value, const char* desc);
+
+extern ATT_VALUE* Att_Values_Find_Name(const char* name);
+
+extern const char* Att_Value_Type_String(ATT_VALUE* att_val);
+
+extern void Att_Value_Pin_List(char** buffp, size_t* buffsizep, uint8_t* pin_list);
+
+// Value access without a connection (shell commands, device drivers). CCCDs are not handled here.
+extern uint16_t Att_Apply_Read(handle_t handle, uint8_t* buffer, uint16_t buffer_size);
+
+extern bool Att_Apply_Write(handle_t handle, const uint8_t* buffer, uint16_t buffer_size);
+
+extern bool Att_Values_Can_Add(const char* name);
+
+// Core 1 only. Passes pending writes on to the shell's watchers.
+extern void Att_Poll_Changes(void);
+
+
+typedef struct ioserv_function
+{
+    const char* name;
+    bool     (*init) (const char* name, uint8_t* port_pins, size_t pin_count, const char* desc);
+    uint16_t (*read) (ATT_VALUE* att_value, uint8_t* value, uint16_t value_len);
+    bool     (*write)(ATT_VALUE* att_value, const uint8_t* buffer, uint16_t buffer_size);
+
+} ioserv_function_t;
+
+extern const ioserv_function_t* io_service_get_device(IOTYPE type);
+
+
+// Bit n set = the client in slot n has notifications enabled on this value.
+extern uint32_t Att_Value_Notify_Mask(const ATT_VALUE* v);
+
+// Post to every client that enabled notifications on this value.
+extern void Att_Value_Notify(const ATT_VALUE* v, const char* buffer, uint16_t size);
+
+// Extract a value from a buffer (little-endian) and store it in *valp. Returns true if successful.
+extern bool Att_Get_Val(uint32_t* valp, const uint8_t* buffer, uint16_t buffer_size);
+
+
+#endif // IO_SERVICE_H
+
+
+// End of file: io_service.h
+
+
+
+================================================================================
+FILE: dev_info_service.c
+================================================================================
+
+// File: dev_info_service.c
+
+#include "common.h"
+
+#include <stdint.h>
+#include <bluetooth.h>
+
+#include "core/version.h"
+#include "ble/att_db_util.h"
+
+
+//--------------------------------------------------
+#define UUID_DEVICE_INFORMATION_SERVICE   0x180A
+
+#define UUID_MANUFACTURER_NAME_STRING     0x2A29
+#define UUID_MODEL_NUMBER_STRING          0x2A24
+#define UUID_SERIAL_NUMBER_STRING         0x2A25
+#define UUID_HARDWARE_REVISION_STRING     0x2A27
+#define UUID_FIRMWARE_REVISION_STRING     0x2A26
+#define UUID_SOFTWARE_REVISION_STRING     0x2A28
+#define UUID_SYSTEM_ID                    0x2A23
+#define UUID_PNP_ID                       0x2A50
+
+
+PRIVATE const char manufacturer_name[] = "AbleBit Technology";
+PRIVATE const char model_number[] = "PicoW-Demo-01";
+PRIVATE const char serial_number[] = "SN-00000001";
+PRIVATE const char hw_rev[] = "RevA";
+PRIVATE const char fw_rev[] = __DATE__" "__TIME__;   //"FW-1.0.0";
+PRIVATE const char sw_rev[] = SW_REV;
+// PRIVATE const char sw_rev[] = "SW-1.0.235";
+PRIVATE uint8_t system_id[8] = { 0x12,0x34,0x56,0xFF,0xFE,0x9A,0xBC,0xDE };
+// PRIVATE uint8_t pnp_id[7] = {
+//     0x01,       // Vendor ID Source (1 = Bluetooth SIG)
+//     0xFF, 0xFF, // Vendor ID (0xFFFF = test / development)
+//     0x01, 0x00, // Product ID
+//     0x01, 0x00  // Product Version
+// };
+
+
+PUBLIC void di_service_initialize(void)
+{
+    // Primary Service: Device Information (0x180A)
+    att_db_util_add_service_uuid16(UUID_DEVICE_INFORMATION_SERVICE);
+    att_db_util_add_characteristic_uuid16(UUID_MANUFACTURER_NAME_STRING, ATT_PROPERTY_READ, ATT_SECURITY_NONE, ATT_SECURITY_NONE, (uint8_t*)manufacturer_name, sizeof(manufacturer_name) - 1);
+    att_db_util_add_characteristic_uuid16(UUID_MODEL_NUMBER_STRING,      ATT_PROPERTY_READ, ATT_SECURITY_NONE, ATT_SECURITY_NONE, (uint8_t*)model_number,      sizeof(model_number) - 1);
+    att_db_util_add_characteristic_uuid16(UUID_SERIAL_NUMBER_STRING,     ATT_PROPERTY_READ, ATT_SECURITY_NONE, ATT_SECURITY_NONE, (uint8_t*)serial_number,     sizeof(serial_number) - 1);
+    att_db_util_add_characteristic_uuid16(UUID_HARDWARE_REVISION_STRING, ATT_PROPERTY_READ, ATT_SECURITY_NONE, ATT_SECURITY_NONE, (uint8_t*)hw_rev,            sizeof(hw_rev) - 1);
+    att_db_util_add_characteristic_uuid16(UUID_FIRMWARE_REVISION_STRING, ATT_PROPERTY_READ, ATT_SECURITY_NONE, ATT_SECURITY_NONE, (uint8_t*)fw_rev,            sizeof(fw_rev) - 1);
+    att_db_util_add_characteristic_uuid16(UUID_SOFTWARE_REVISION_STRING, ATT_PROPERTY_READ, ATT_SECURITY_NONE, ATT_SECURITY_NONE, (uint8_t*)sw_rev,            sizeof(sw_rev) - 1);
+    att_db_util_add_characteristic_uuid16(UUID_SYSTEM_ID,                ATT_PROPERTY_READ, ATT_SECURITY_NONE, ATT_SECURITY_NONE, system_id,                   sizeof(system_id));
+    // att_db_util_add_characteristic_uuid16(UUID_PNP_ID,                   ATT_PROPERTY_READ, ATT_SECURITY_NONE, ATT_SECURITY_NONE, pnp_id,                      sizeof(pnp_id));
+}
+
+// End of file: dev_info_service.c
+
+
+
+================================================================================
+FILE: dev_info_service.h
+================================================================================
+
+// File: dev_info_service.h
+
+#ifndef DEV_INFO_SERVICE_H
+#define DEV_INFO_SERVICE_H
+
+extern void di_service_initialize(void);
+
+#endif // DEV_INFO_SERVICE_H
+
+// End of file: dev_info_service.h
+
+
+
+================================================================================
+FILE: io_service_bus.c
+================================================================================
+
+// File: io_service_bus.c
+
+#include "common.h"
+#include "io_service_bus.h"
+
+#include <pico/stdlib.h>
+
+#include <stdio.h>
+
+#include "error.h"
+#include "picopins.h"
+
+PRIVATE uint8_t unit_id = 0;
+
+
+PRIVATE bool IOSERV_Write_Bus(ATT_VALUE* att_value, const uint8_t* buf, uint16_t len)
+{
+    uint32_t val;
+    if (!Att_Get_Val(&val, buf, len)) { return false; }
+
+    bool result = false;
+
+    if (att_value->iohandle)
+    {
+        uint8_t* pins = (uint8_t*)att_value->iohandle;
+        gpio_mask_t mask = 0x00000001;
+
+        for (int i=0; i < MAX_PICOPINS; ++i)
+        {
+            if (*pins == BAD_PIN_NUMBER) { break; }
+
+            gpio_put(*pins, (val & mask));
+            result = true;
+
+            mask <<= 1;
+            ++pins;
+        }
+    }
+    else { POST_ERROR("No io handle!"); }
+
+    return result;
+}
+
+
+PRIVATE uint16_t IOSERV_Read_Bus(ATT_VALUE* att_value, uint8_t* value, uint16_t value_len)
+{
+    uint16_t rval = 0;
+
+    if (att_value->iohandle)
+    {
+        if (value)
+        {
+            uint8_t* pins = (uint8_t*)att_value->iohandle;
+            gpio_mask_t val = 0;
+
+            gpio_mask_t mask = 0x00000001;
+            int i;
+            for (i=0; i < MAX_PICOPINS; ++i)
+            {
+                if (*pins == BAD_PIN_NUMBER) { break; }
+
+                val |= gpio_get(*pins) ? mask : 0;
+
+                mask <<= 1;
+                ++pins;
+            }
+
+            if (value_len >= 4)
+            {
+                value[0] =  val;
+                value[1] = (val >> 8) & 0xFF;
+                value[2] = (val >> 16) & 0xFF;
+                value[3] = (val >> 24) & 0xFF;
+                
+                rval = 4;   // Four byte value.
+            }
+            else { POST_ERROR("Value buffer too small(%p, %d)!", value, value_len); }
+        }
+        else { rval = 4; }   // Four byte value.
+    }
+    else { POST_ERROR("No io handle!"); }
+
+    return rval;
+}
+
+
+PRIVATE bool IOSERV_Initialize_OutBus(const char* name, uint8_t* port_pins, size_t pin_count, const char* user_desc)
+{
+    if (!Att_Values_Can_Add(name)) { return POST_ERROR("Can't add '%s'!", name ? name : "?"); }
+    
+    static int next_bus = 0;
+    static uint8_t bus_pins[MAX_BUSSES][MAX_PICOPINS + 1] = {0};     // +1 for the BAD_PIN_NUMBER 
+
+    if (!pin_count)               { return POST_ERROR("BUS must have at least one pin!"); }
+    if (pin_count > MAX_PICOPINS) { return POST_ERROR("BUS supports max %d pins!", MAX_PICOPINS); }
+
+    bool result = false;
+
+    if (next_bus < MAX_BUSSES)
+    {
+        int reserved = 0;
+
+        for (size_t i=0; i < pin_count; ++i)
+        {
+            uint8_t port_pin = port_pins[i];
+            
+            if (PicoPin_isReserved(&Pico_Pins, port_pin))
+            {
+                POST_ERROR("Pin %d is already reserved!", port_pin);
+                ++reserved;
+            }
+        }
+
+        if (!reserved)
+        {
+            handle_t handle = New_Characteristic(name, CAN_WRITE, 0, 0, 0, IOTYPE_OUTBUS, unit_id++);
+
+            uint8_t* bus = &bus_pins[next_bus++][0];
+            uint8_t* bptr = bus;
+
+            for (size_t i=0; i < pin_count; ++i)
+            {
+                uint8_t port_pin = port_pins[i];
+
+                *bptr++ = port_pin;
+
+                if (PicoPin_Reserve(&Pico_Pins, port_pin))
+                {
+                    gpio_init(port_pin);
+                    gpio_set_dir(port_pin, GPIO_OUT);    // output on GPIO PORT_PIN
+                }
+                else { POST_ERROR("Can't reserve pin %d!", port_pin); }
+            }
+            *bptr = BAD_PIN_NUMBER;
+
+            result = Att_Values_Add(handle, name, IOTYPE_OUTBUS, (uintptr_t)bus, BUS_VALUE_LEN, 0, user_desc) != NULL;
+        }
+    }
+
+    return result;
+}
+
+
+PUBLIC ioserv_function_t IOServ_Output_Bus = 
+{
+    "OUTBUS",
+    IOSERV_Initialize_OutBus,
+    IOSERV_Read_Bus,
+    IOSERV_Write_Bus
+};
+
+
+// End of file: io_service_bus.c
+
+
+
+================================================================================
+FILE: io_service_bus.h
+================================================================================
+
+// File: io_service_bus.h
+
+#ifndef IO_BUS_H
+#define IO_BUS_H
+
+#include "ABLE_service.h"
+
+#define BUS_VALUE_LEN 4
+
+#define MAX_BUSSES 4
+
+extern ioserv_function_t IOServ_Output_Bus;
+
+#endif // IO_BUS_H
+
+
+// End of file: io_service_bus.h
+
+
+
+================================================================================
+FILE: io_service_gpio.c
+================================================================================
+
+// File: io_service_gpio.c
+
+#include "common.h"
+#include "io_service_gpio.h"
+
+#include <stdatomic.h>
+#include <stdio.h>
+
+#include <hardware/gpio.h>
+#include <pico/stdlib.h>            // to_ms_since_boot(), get_absolute_time().
+
+#include "error.h"
+#include "picopins.h"
+
+PRIVATE alarm_pool_t* debounce_pool = NULL;
+
+PRIVATE uint8_t unit_id = 0;
+
+PRIVATE ATT_VALUE* pin_handle[PICOPIN_MAX + 1] = {0};
+
+PRIVATE atomic_uint_fast32_t last_gpio_state = 0;
+
+PRIVATE uint32_t last_change_time[PICOPIN_MAX + 1];
+
+#define DEBOUNCE_MS 20
+
+PRIVATE uint8_t debounce_ms[PICOPIN_MAX + 1];
+PRIVATE bool    recheck_pending[PICOPIN_MAX + 1];
+
+
+
+// Record a pin level. Returns true only for a valid, accepted edge.
+// The stored state changes only when the edge is accepted. A rejected edge
+// is rechecked later by gpio_update().
+//
+PRIVATE bool set_gpio_state(uint8_t pin, bool state)
+{
+    if (pin > PICOPIN_MAX) { return false; }
+
+    uint32_t now  = to_ms_since_boot(get_absolute_time());
+    uint32_t mask = (1u << pin);
+
+    bool was_set = atomic_load(&last_gpio_state) & mask;
+
+    if (state == was_set) { return false; }             // No change.
+
+    // Debounce: ignore toggles too soon after the last accepted edge.
+    if ((now - last_change_time[pin]) < debounce_ms[pin]) { return false; }
+
+    if (state) { atomic_fetch_or(&last_gpio_state, mask); }
+    else       { atomic_fetch_and(&last_gpio_state, ~mask); }
+
+    last_change_time[pin] = now;
+
+    return true;
+}
+
+
+PRIVATE uint16_t IOSERV_Read_GPIO(ATT_VALUE* att_value, uint8_t* value, uint16_t value_len)
+{
+    uint16_t rval = 0;
+
+    if (att_value->iohandle != BAD_PIN_NUMBER)
+    {
+        if (value)
+        {
+            int pin = (int)att_value->iohandle;
+            int val = gpio_get(pin);
+
+            if (value_len >= 1) { value[0] = (uint8_t)val; }
+            else { POST_ERROR("value buffer too small(%p, %d)!", value, value_len); }
+        }
+        rval = 1;   // One byte value.
+    }
+    else { POST_ERROR("no io handle!"); }
+
+    return rval;
+}
+
+
+PRIVATE bool IOSERV_Write_GPIO(ATT_VALUE* att_value, const uint8_t* buf, uint16_t len)
+{
+    uint32_t val;
+    if (!Att_Get_Val(&val, buf, len)) { return false; }
+    
+    if (att_value->iohandle != BAD_PIN_NUMBER)
+    {
+        int pin = (int)att_value->iohandle;
+
+        gpio_put(pin, val);
+        set_gpio_state(pin, val);
+
+        return true;
+    }
+    else { POST_ERROR("No io handle!"); }
+
+    return false;
+}
+
+
+// GPIO interrupt. Notifies every client subscribed to this pin's characteristic.
+// Att_Value_Notify() copies the data into per-slot queues and is safe from IRQ context.
+//
+PRIVATE void gpio_update(uint pin);
+
+PRIVATE int64_t debounce_alarm(alarm_id_t id, void* user_data)
+{
+    UNUSED(id);
+    uint pin = (uint)(uintptr_t)user_data;
+
+    recheck_pending[pin] = false;
+    gpio_update(pin);
+    return 0;                       // One shot.
+}
+
+
+PRIVATE void gpio_update(uint pin)
+{
+    bool level = gpio_get(pin);
+
+    if (set_gpio_state(pin, level))
+    {
+        ATT_VALUE* att_val = pin_handle[pin];
+        char bit = level;
+
+        if (att_val) { Att_Value_Notify(att_val, &bit, sizeof bit); }
+    }
+    else if (level != ((atomic_load(&last_gpio_state) >> pin) & 1) && !recheck_pending[pin])
+    {
+        recheck_pending[pin] = true;    // Set first: the alarm may fire at once.
+
+        if (alarm_pool_add_alarm_in_ms(debounce_pool, debounce_ms[pin], debounce_alarm, (void*)(uintptr_t)pin, true) < 0)
+        {
+            recheck_pending[pin] = false;
+        }
+    }
+}
+
+PRIVATE void gpio_callback(uint port_pin, uint32_t events)
+{
+    UNUSED(events);
+    if (port_pin <= PICOPIN_MAX) { gpio_update(port_pin); }
+}
+
+
+PRIVATE bool IOSERV_Initialize_GPIO_Input(const char* name, uint8_t* port_pins, size_t pin_count, const char* user_desc)
+{
+    if (!Att_Values_Can_Add(name)) { return POST_ERROR("Can't add '%s'!", name ? name : "?"); }
+    
+    UNUSED(pin_count);
+
+    uint8_t port_pin = *port_pins;
+
+    if (!PicoPin_Reserve(&Pico_Pins, port_pin)) { POST_ERROR("port pin %d is already reserved!", port_pin); return false; }
+
+    handle_t   handle = New_Characteristic(name, READ_ONLY, 0, 0, 0, IOTYPE_INPUT, unit_id++);
+    ATT_VALUE* val    = Att_Values_Add(handle, name, IOTYPE_INPUT, (uintptr_t)port_pin, GPIO_VALUE_LEN, 0, user_desc);
+
+    if (!val) { POST_ERROR("no room for input %s!", name); return false; }
+
+    pin_handle[port_pin] = val;                  // Before the IRQ can fire.
+
+    gpio_init(port_pin);
+    gpio_set_dir(port_pin, GPIO_IN);
+
+    if (gpio_get(port_pin)) { atomic_fetch_or(&last_gpio_state, 1u << port_pin); }   // Start in sync with the pin.
+
+    hard_assert(get_core_num() == 1);
+
+    if (!debounce_pool)
+    {
+        debounce_pool = alarm_pool_create_with_unused_hardware_alarm(PICOPIN_MAX + 1);
+    }
+
+    debounce_ms[port_pin] = DEBOUNCE_MS;
+
+    gpio_set_irq_enabled_with_callback(port_pin, GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE, true, &gpio_callback);
+
+    return true;
+}
+
+
+PRIVATE bool IOSERV_Initialize_GPIO_Output(const char* name, uint8_t* port_pins, size_t pin_count, const char* user_desc)
+{
+    if (!Att_Values_Can_Add(name)) { return POST_ERROR("Can't add '%s'!", name ? name : "?"); }
+    
+    UNUSED(pin_count);
+
+    uint8_t port_pin = *port_pins;
+
+    if (!PicoPin_Reserve(&Pico_Pins, port_pin)) { POST_ERROR("Can't reserve port pin %d!", port_pin); return false; }
+
+    handle_t   handle = New_Characteristic(name, CAN_WRITE, 0, 0, 0, IOTYPE_OUTPUT, unit_id++);
+    ATT_VALUE* val    = Att_Values_Add(handle, name, IOTYPE_OUTPUT, (uintptr_t)port_pin, GPIO_VALUE_LEN, 0, user_desc);
+
+    if (!val) { POST_ERROR("no room for output %s!", name); return false; }
+
+    pin_handle[port_pin] = val;
+
+    gpio_init(port_pin);
+    gpio_set_dir(port_pin, GPIO_OUT);
+
+    return true;
+}
+
+
+PUBLIC ioserv_function_t IOServ_GPIO_Output =
+{
+    "OUTPUT",
+    IOSERV_Initialize_GPIO_Output,
+    IOSERV_Read_GPIO,
+    IOSERV_Write_GPIO
+};
+
+
+PUBLIC ioserv_function_t IOServ_GPIO_Input =
+{
+    "INPUT",
+    IOSERV_Initialize_GPIO_Input,
+    IOSERV_Read_GPIO,
+    NULL
+};
+
+
+// End of file: io_service_gpio.c
+
+
+
+================================================================================
+FILE: io_service_gpio.h
+================================================================================
+
+// File: io_service_gpio.h
+
+#ifndef IO_GPIO_H
+#define IO_GPIO_H
+
+#include "ABLE_service.h"
+
+#define GPIO_VALUE_LEN 1
+
+extern ioserv_function_t IOServ_GPIO_Input;
+extern ioserv_function_t IOServ_GPIO_Output;
+
+#endif // IO_GPIO_H
+
+
+// End of file: io_service_gpio.h
+
+
+
+================================================================================
+FILE: io_service_led.c
+================================================================================
+
+// File: io_service_led.c
+
+#include "common.h"
+#include "io_service_led.h"
+
+#include <stdio.h>
+
+#include "error.h"
+#include "picopins.h"
+#include "picopwm.h"
+
+PRIVATE uint8_t unit_id = 0;
+
+PRIVATE uint16_t scale_255_to_1000(uint8_t x)
+{
+    return (uint16_t)((x * 1000 + 127) / 255);
+}
+
+
+PRIVATE uint8_t scale_1000_to_255(uint16_t x)
+{
+    if (x > 1000) { x = 1000; }    // clamp input to valid range
+
+    // inverse of (x * 1000) / 255
+    // y = (x * 255) / 1000, with rounding
+    return (uint8_t)((x * 255 + 500) / 1000);
+}
+
+
+PRIVATE bool IOSERV_Write_Led(ATT_VALUE* att_value, const uint8_t* buf, uint16_t len)
+{
+    uint32_t val;
+    if (!Att_Get_Val(&val, buf, len)) { return false; }
+    
+    bool result = false;
+
+    if (att_value->iohandle)
+    {
+        uint32_t pins = (uint32_t)att_value->iohandle;
+
+        uint8_t   red_pin =  pins        & 0xFF;
+        uint8_t green_pin = (pins >> 8)  & 0xFF;
+        uint8_t  blue_pin = (pins >> 16) & 0xFF;
+        uint8_t white_pin = (pins >> 24) & 0xFF;
+
+        uint8_t   red_val =  val        & 0xFF;
+        uint8_t green_val = (val >> 8)  & 0xFF;
+        uint8_t  blue_val = (val >> 16) & 0xFF;
+        uint8_t white_val = (val >> 24) & 0xFF;
+
+        if (  red_pin != BAD_PIN_NUMBER)   { PicoPWM_Set_Bright(  red_pin, scale_255_to_1000(  red_val)); result = true; }
+        if (green_pin != BAD_PIN_NUMBER)   { PicoPWM_Set_Bright(green_pin, scale_255_to_1000(green_val)); result = true; }
+        if ( blue_pin != BAD_PIN_NUMBER)   { PicoPWM_Set_Bright( blue_pin, scale_255_to_1000( blue_val)); result = true; }
+        if (white_pin != BAD_PIN_NUMBER)   { PicoPWM_Set_Bright(white_pin, scale_255_to_1000(white_val)); result = true; }
+    }
+    else { POST_ERROR("No IO handle!"); }
+
+    return result;
+}
+
+
+PRIVATE uint16_t IOSERV_Read_Led(ATT_VALUE* att_value, uint8_t* value, uint16_t value_len)
+{
+    uint16_t rval = 0;
+
+    if (att_value->iohandle)
+    {
+        if (value && value_len >= 4)
+        {
+            uint32_t pins = (uint32_t)att_value->iohandle;
+
+            uint8_t   red_pin =  pins        & 0xFF;
+            uint8_t green_pin = (pins >> 8)  & 0xFF;
+            uint8_t  blue_pin = (pins >> 16) & 0xFF;
+            uint8_t white_pin = (pins >> 24) & 0xFF;
+
+            uint8_t   red_val = (  red_pin != BAD_PIN_NUMBER) ? scale_1000_to_255(PicoPWM_Get_Bright(  red_pin)) : 0;
+            uint8_t green_val = (green_pin != BAD_PIN_NUMBER) ? scale_1000_to_255(PicoPWM_Get_Bright(green_pin)) : 0;
+            uint8_t  blue_val = ( blue_pin != BAD_PIN_NUMBER) ? scale_1000_to_255(PicoPWM_Get_Bright( blue_pin)) : 0;
+            uint8_t white_val = (white_pin != BAD_PIN_NUMBER) ? scale_1000_to_255(PicoPWM_Get_Bright(white_pin)) : 0;
+
+            DBG(0, DEBUG_BLESERVICE, "pins %d %d %d %d, vals %d %d %d %d\n", red_pin, green_pin, blue_pin, white_pin, red_val, green_val, blue_val, white_val);
+
+            value[0] = red_val;
+            value[1] = green_val;
+            value[2] = blue_val;
+            value[3] = white_val;
+        }
+        else { if (value) { POST_ERROR("Value buffer too small(%p, %d)!", value, value_len); } }
+
+        rval = 4;   // Four bytes value.
+    }
+    else { POST_ERROR("No io handle!"); }
+
+    return rval;
+}
+
+
+PRIVATE bool IOSERV_Initialize_Led(const char* name, uint8_t* port_pins, size_t pin_count, const char* user_desc)
+{
+    if (!Att_Values_Can_Add(name)) { return POST_ERROR("Can't add '%s'!", name ? name : "?"); }
+
+    uint8_t pins[NUM_LED_PINS];             // [red, green, blue, white]
+    uint32_t led_pins = 0;                  // The same four pins, packed.
+    int reserved = 0;
+
+    for (size_t i = 0; i < NUM_LED_PINS; ++i)
+    {
+        pins[i] = (i < pin_count) ? port_pins[i] : BAD_PIN_NUMBER;
+        led_pins |= (uint32_t)pins[i] << (8 * i);
+
+        if (pins[i] != BAD_PIN_NUMBER && PicoPin_isReserved(&Pico_Pins, pins[i]))
+        {
+            POST_ERROR("Pin %d is already reserved!", pins[i]);
+            ++reserved;
+        }
+    }
+
+    if (reserved) { return false; }
+
+    handle_t handle = New_Characteristic(name, CAN_WRITE, 0, 0, 0, IOTYPE_LED, unit_id++);
+
+    for (size_t i = 0; i < NUM_LED_PINS; ++i)
+    {
+        if (pins[i] != BAD_PIN_NUMBER)
+        {
+            PicoPin_Reserve(&Pico_Pins, pins[i]);
+            PicoPWM_Initialize(pins[i], USE_GAMMA);
+        }
+    }
+
+    return Att_Values_Add(handle, name, IOTYPE_LED, (uintptr_t)led_pins, LED_VALUE_LEN, 0, user_desc) != NULL;
+}
+
+
+PUBLIC ioserv_function_t IOServ_Led = 
+{
+    "LED",
+    IOSERV_Initialize_Led,
+    IOSERV_Read_Led,
+    IOSERV_Write_Led
+};
+
+
+// End of file: io_service_led.c
+
+
+
+================================================================================
+FILE: io_service_led.h
+================================================================================
+
+// File: io_service_led.h
+
+#ifndef IO_LED_H
+#define IO_LED_H
+
+#include "ABLE_service.h"
+
+#define LED_VALUE_LEN 4
+
+#define NUM_LED_PINS 4
+
+extern ioserv_function_t IOServ_Led;
+
+#endif // IO_LED_H
+
+// End of file: io_service_led.h
+
+
+
+================================================================================
+FILE: io_service_pwm.c
+================================================================================
+
+// File: io_service_pwm.c
+
+#include "common.h"
+#include "io_service_pwm.h"
+
+#include <stdio.h>
+
+#include "error.h"
+#include "picopins.h"
+#include "picopwm.h"
+
+PRIVATE uint8_t unit_id = 0;
+
+
+PRIVATE bool IOSERV_Write_PWM(ATT_VALUE* att_value, const uint8_t* buf, uint16_t len)
+{
+    uint32_t val;
+    if (!Att_Get_Val(&val, buf, len)) { return false; }
+    
+    if (val > 1000) { val = 1000; }    // clamp input to valid range
+
+    bool result = false;
+
+    if (att_value->iohandle != BAD_PIN_NUMBER)
+    {
+        int pin = (uint)att_value->iohandle;
+
+        PicoPWM_Set_Bright(pin, val);
+        result = true;
+    }
+    else { POST_ERROR("no io handle!"); }
+
+    return result;
+}
+
+
+PRIVATE uint16_t IOSERV_Read_PWM(ATT_VALUE* att_value, uint8_t* value, uint16_t value_len)
+{
+    uint16_t rval = 0;
+
+    if (att_value->iohandle != BAD_PIN_NUMBER)
+    {
+        if (value)
+        {
+            int pin = (uint)att_value->iohandle;
+            int val = PicoPWM_Get_Bright(pin);
+
+            DBG(0, DEBUG_BLESERVICE, "<PWM> pin %d, value %d, value_len %d\n", pin, val, value_len);
+
+            if (value_len >= 2)
+            {
+                value[0] = val & 0xFF;
+                value[1] = (val >> 8) & 0xFF;
+                rval = 2;   // Two byte value.
+            }
+            else { POST_ERROR("value buffer too small(%p, %d)!", value, value_len); }
+        }
+        else { rval = 2; }   // Two byte value.
+    }
+    else { POST_ERROR("no io handle!"); }
+
+    return rval;
+}
+
+
+PUBLIC bool IOSERV_Initialize_PWM(const char* name, uint8_t* port_pins, size_t pin_count, const char* user_desc)
+{
+    if (!Att_Values_Can_Add(name)) { return POST_ERROR("Can't add '%s'!", name ? name : "?"); }
+    
+    UNUSED(pin_count);
+    
+    uint8_t port_pin = *port_pins;
+
+    if (PicoPin_Reserve(&Pico_Pins, port_pin))
+    {
+        handle_t handle = New_Characteristic(name, CAN_WRITE, GATT_UNIT_PERCENTAGE, GATT_FMT_UINT16, GATT_EXP_DECI, IOTYPE_PWM, unit_id++);
+
+        PicoPWM_Initialize(port_pin, USE_LINEAR);
+
+        return Att_Values_Add(handle, name, IOTYPE_PWM, (uintptr_t)port_pin, PWM_VALUE_LEN, 0, user_desc) != NULL;
+    }
+    else { POST_ERROR("Can't reserve port pin %d!", port_pin); }
+
+    return false;
+}
+
+
+PUBLIC ioserv_function_t IOServ_PWM = 
+{
+    "PWM",
+    IOSERV_Initialize_PWM,
+    IOSERV_Read_PWM,
+    IOSERV_Write_PWM
+};
+
+
+// End of file: io_service_pwm.c
+
+
+
+================================================================================
+FILE: io_service_pwm.h
+================================================================================
+
+// File: io_service_pwm.h
+
+#ifndef IO_PWM_H
+#define IO_PWM_H
+
+#include "ABLE_service.h"
+
+#define PWM_VALUE_LEN 2
+
+extern ioserv_function_t IOServ_PWM;
+
+#endif // IO_PWM_H
+
+
+// End of file: io_service_pwm.h
+
+
+
+================================================================================
+FILE: io_service_strip.c
+================================================================================
+
+// File: io_service_strip.c
+
+
+#include "common.h"
+#include "io_service_strip.h"
+
+#include <stdio.h>
+
+#include "error.h"
+#include "picopins.h"
+#include "ws2812.h"
+
+PRIVATE uint8_t unit_id = 0;
+
+//#include "pattern_executor.h"   // For Pattern_Execute().
+//bool Pattern_Execute(const char *pattern, uint16_t *array, size_t array_size);
+
+
+
+PRIVATE bool IOSERV_Write_Strip(ATT_VALUE* att_value, const uint8_t* buf, uint16_t len)
+{
+    UNUSED(buf);  UNUSED(len);
+    bool result = false;
+
+    if (att_value->iohandle != BAD_PIN_NUMBER)
+    {
+//        int pin = (uint)att_value->iohandle;
+
+//        PicoPWM_Set_Bright(pin, val);
+        result = true;
+    }
+    else { POST_ERROR("No io handle!"); }
+
+    return result;
+}
+
+
+PRIVATE uint16_t IOSERV_Read_Strip(ATT_VALUE* att_value, uint8_t* value, uint16_t value_len)
+{
+    uint16_t rval = 0;
+
+    if (att_value->iohandle != BAD_PIN_NUMBER)
+    {
+        if (value && value_len >= 2)
+        {
+            int pin = (uint)att_value->iohandle;
+            int val = 666;
+
+            DBG(0, DEBUG_BLESERVICE, "<STRIP> pin %d, value %d, value_len %d\n", pin, val, value_len);
+
+            value[0] = val;
+            value[1] = (val >> 8) & 0xFF;
+        }
+        rval = 2;   // Two byte value.
+    }
+    else { POST_ERROR("No io handle!"); }
+
+    return rval;
+}
+
+
+PRIVATE bool IOSERV_Initialize_Strip(const char* name, uint8_t* port_pins, size_t pin_count, const char* user_desc)
+{
+    if (!Att_Values_Can_Add(name)) { return POST_ERROR("Can't add '%s'!", name ? name : "?"); }
+    
+    if (!port_pins || pin_count < 2) { return POST_ERROR("Must provide a pin and number of LEDs!"); }
+
+    int port_pin = *port_pins;
+    int num_leds = port_pins[1];
+    int is_rgbw = (pin_count >= 3) ? port_pins[2] : 0;
+
+    if (PicoPin_Reserve(&Pico_Pins, port_pin))
+    {
+        handle_t handle = New_Characteristic(name, CAN_WRITE, 0, 0, 0, IOTYPE_STRIP, unit_id++);
+
+        WS2812_Setup_Pio(port_pin, num_leds, is_rgbw);
+
+        return Att_Values_Add(handle, name, IOTYPE_STRIP, (uintptr_t)port_pin, STRIP_VALUE_LEN, 0, user_desc) != NULL;
+    }
+    else { POST_ERROR("Can't reserve port pin %d!", port_pin); }
+
+    return false;
+}
+
+
+PUBLIC ioserv_function_t IOServ_Strip = 
+{
+    "STRIP",
+    IOSERV_Initialize_Strip,
+    IOSERV_Read_Strip,
+    IOSERV_Write_Strip
+};
+
+
+// End of file: io_service_strip.c
+
+
+
+================================================================================
+FILE: io_service_strip.h
+================================================================================
+
+// File: io_service_strip.h
+
+#ifndef IO_STRIP_H
+#define IO_STRIP_H
+
+#include "ABLE_service.h"
+
+#define STRIP_VALUE_LEN 2
+
+extern ioserv_function_t IOServ_Strip;
+
+#endif // IO_STRIP_H
+
+
+// End of file: io_service_strip.h
+
+

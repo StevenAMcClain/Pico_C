@@ -5,6 +5,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -610,6 +611,100 @@ PUBLIC bool Atom_To_I64(const atom_t* atom, int64_t* out)
 }
 
 
+// Convert atom to a string.
+// Existing strings are returned directly without copying.
+// Numeric values are formatted into the caller-supplied buffer.
+// (A NULL atom is a failure that was already reported: stay quiet.)
+//
+PUBLIC bool Atom_To_String(const atom_t* atom,
+                           char* buffer,
+                           size_t size,
+                           const char** value)
+{
+    if (!atom || !value) return false;
+
+    *value = NULL;
+
+    // Existing strings require no conversion or buffer.
+    switch (atom->type)
+    {
+        case ATOM_TYPE_STRING:
+            *value = (const char*)atom->data.ptr;
+            return *value != NULL;
+
+        case ATOM_TYPE_RSTRING:
+            *value = (const char*)RLINK_PTR(atom, atom->data.rptr);
+            return true;
+
+        case ATOM_TYPE_WORD:
+            *value = atom->data.word;
+            return true;
+
+        default:
+            break;
+    }
+
+    // Numeric conversions require caller-supplied storage.
+    if (!buffer || !size) return false;
+
+    int n;
+
+    switch (atom->type)
+    {
+        case ATOM_TYPE_BOOL:
+            n = snprintf(buffer, size, "%s",
+                         ATOM_VAL(atom, int32_t, i) ? "true" : "false");
+            break;
+
+        case ATOM_TYPE_INT:
+            n = snprintf(buffer, size, "%" PRId32,
+                         ATOM_VAL(atom, int32_t, i));
+            break;
+
+        case ATOM_TYPE_UINT:
+            n = snprintf(buffer, size, "%" PRIu32,
+                         ATOM_VAL(atom, uint32_t, ui));
+            break;
+
+        case ATOM_TYPE_BYTE:
+            n = snprintf(buffer, size, "%u",
+                         (unsigned)ATOM_VAL(atom, uint8_t, b));
+            break;
+
+        case ATOM_TYPE_FLOAT:
+            n = snprintf(buffer, size, "%.9g",
+                         (double)ATOM_VAL(atom, FLOAT_TYPE, f));
+            break;
+
+        default:
+            return POST_ERROR("Cannot convert atom to string");
+    }
+
+    if (n < 0 || (size_t)n >= size)
+        return POST_ERROR("Atom string buffer too small");
+
+    *value = buffer;
+    return true;
+}
+
+
+PRIVATE bool atom_is_string(const atom_t* atom)
+{
+    if (!atom) return false;
+
+    switch (atom->type)
+    {
+        case ATOM_TYPE_STRING:
+        case ATOM_TYPE_RSTRING:
+        case ATOM_TYPE_WORD:
+            return true;
+
+        default:
+            return false;
+    }
+}
+
+
 PUBLIC bool Atom_Equals(const atom_t* a, const atom_t* b)
 {
     if (!a || !b) { return false; }
@@ -626,6 +721,20 @@ PUBLIC bool Atom_Equals(const atom_t* a, const atom_t* b)
         }
 
         return FLOAT_COMPARE(av, bv);
+    }
+
+    if (atom_is_string(a) && atom_is_string(b))
+    {
+        const char* as;
+        const char* bs;
+
+        if (!Atom_To_String(a, NULL, 0, &as) ||
+            !Atom_To_String(b, NULL, 0, &bs))
+        {
+            return false;
+        }
+
+        return strcmp(as, bs) == 0;
     }
 
     if (a->type != b->type) { return false; }

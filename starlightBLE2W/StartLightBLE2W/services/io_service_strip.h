@@ -5,9 +5,9 @@
 
 #include "ABLE_service.h"
 
-extern ioserv_function_t IOServ_Strip;
+#define STRIP_VALUE_LEN 2
 
-extern bool IOSERV_Initialize_Strip(char*name, uint8_t port_pin, uint32_t num_leds, bool is_rgbw, char* user_desc);
+extern ioserv_function_t IOServ_Strip;
 
 #endif // IO_STRIP_H
 

@@ -12,6 +12,8 @@
 #include "error.h"
 #include "picopins.h"
 
+PRIVATE alarm_pool_t* debounce_pool = NULL;
+
 PRIVATE uint8_t unit_id = 0;
 
 PRIVATE ATT_VALUE* pin_handle[PICOPIN_MAX + 1] = {0};
@@ -19,13 +21,17 @@ PRIVATE ATT_VALUE* pin_handle[PICOPIN_MAX + 1] = {0};
 PRIVATE atomic_uint_fast32_t last_gpio_state = 0;
 
 PRIVATE uint32_t last_change_time[PICOPIN_MAX + 1];
-PRIVATE uint8_t  debounce_ms[PICOPIN_MAX + 1];
-PRIVATE uint8_t  hysteresis_ms[PICOPIN_MAX + 1];
+
+#define DEBOUNCE_MS 20
+
+PRIVATE uint8_t debounce_ms[PICOPIN_MAX + 1];
+PRIVATE bool    recheck_pending[PICOPIN_MAX + 1];
+
 
 
 // Record a pin level. Returns true only for a valid, accepted edge.
-// The stored state changes only when the edge is accepted. Before, it was updated first,
-// so an edge rejected by debounce was lost for good and the stored state went stale.
+// The stored state changes only when the edge is accepted. A rejected edge
+// is rechecked later by gpio_update().
 //
 PRIVATE bool set_gpio_state(uint8_t pin, bool state)
 {
@@ -38,10 +44,8 @@ PRIVATE bool set_gpio_state(uint8_t pin, bool state)
 
     if (state == was_set) { return false; }             // No change.
 
-    // Debounce / hysteresis: ignore toggles too soon after the last accepted edge.
-    uint8_t quiet = (debounce_ms[pin] > hysteresis_ms[pin]) ? debounce_ms[pin] : hysteresis_ms[pin];
-
-    if ((now - last_change_time[pin]) < quiet) { return false; }
+    // Debounce: ignore toggles too soon after the last accepted edge.
+    if ((now - last_change_time[pin]) < debounce_ms[pin]) { return false; }
 
     if (state) { atomic_fetch_or(&last_gpio_state, mask); }
     else       { atomic_fetch_and(&last_gpio_state, ~mask); }
@@ -56,7 +60,7 @@ PRIVATE uint16_t IOSERV_Read_GPIO(ATT_VALUE* att_value, uint8_t* value, uint16_t
 {
     uint16_t rval = 0;
 
-    if (att_value->iohandle)
+    if (att_value->iohandle != BAD_PIN_NUMBER)
     {
         if (value)
         {
@@ -74,9 +78,12 @@ PRIVATE uint16_t IOSERV_Read_GPIO(ATT_VALUE* att_value, uint8_t* value, uint16_t
 }
 
 
-PRIVATE bool IOSERV_Write_GPIO(ATT_VALUE* att_value, uint32_t val)
+PRIVATE bool IOSERV_Write_GPIO(ATT_VALUE* att_value, const uint8_t* buf, uint16_t len)
 {
-    if (att_value->iohandle)
+    uint32_t val;
+    if (!Att_Get_Val(&val, buf, len)) { return false; }
+    
+    if (att_value->iohandle != BAD_PIN_NUMBER)
     {
         int pin = (int)att_value->iohandle;
 
@@ -94,28 +101,52 @@ PRIVATE bool IOSERV_Write_GPIO(ATT_VALUE* att_value, uint32_t val)
 // GPIO interrupt. Notifies every client subscribed to this pin's characteristic.
 // Att_Value_Notify() copies the data into per-slot queues and is safe from IRQ context.
 //
+PRIVATE void gpio_update(uint pin);
+
+PRIVATE int64_t debounce_alarm(alarm_id_t id, void* user_data)
+{
+    UNUSED(id);
+    uint pin = (uint)(uintptr_t)user_data;
+
+    recheck_pending[pin] = false;
+    gpio_update(pin);
+    return 0;                       // One shot.
+}
+
+
+PRIVATE void gpio_update(uint pin)
+{
+    bool level = gpio_get(pin);
+
+    if (set_gpio_state(pin, level))
+    {
+        ATT_VALUE* att_val = pin_handle[pin];
+        char bit = level;
+
+        if (att_val) { Att_Value_Notify(att_val, &bit, sizeof bit); }
+    }
+    else if (level != ((atomic_load(&last_gpio_state) >> pin) & 1) && !recheck_pending[pin])
+    {
+        recheck_pending[pin] = true;    // Set first: the alarm may fire at once.
+
+        if (alarm_pool_add_alarm_in_ms(debounce_pool, debounce_ms[pin], debounce_alarm, (void*)(uintptr_t)pin, true) < 0)
+        {
+            recheck_pending[pin] = false;
+        }
+    }
+}
+
 PRIVATE void gpio_callback(uint port_pin, uint32_t events)
 {
     UNUSED(events);
-
-    if (port_pin > PICOPIN_MAX) { return; }
-
-    if (set_gpio_state(port_pin, gpio_get(port_pin)))
-    {
-        ATT_VALUE* att_val = pin_handle[port_pin];
-
-        if (att_val)
-        {
-            char bit = (char)((atomic_load(&last_gpio_state) >> port_pin) & 1);
-
-            Att_Value_Notify(att_val, &bit, sizeof bit);    // Copied by the notifier.
-        }
-    }
+    if (port_pin <= PICOPIN_MAX) { gpio_update(port_pin); }
 }
 
 
 PRIVATE bool IOSERV_Initialize_GPIO_Input(const char* name, uint8_t* port_pins, size_t pin_count, const char* user_desc)
 {
+    if (!Att_Values_Can_Add(name)) { return POST_ERROR("Can't add '%s'!", name ? name : "?"); }
+    
     UNUSED(pin_count);
 
     uint8_t port_pin = *port_pins;
@@ -123,7 +154,7 @@ PRIVATE bool IOSERV_Initialize_GPIO_Input(const char* name, uint8_t* port_pins, 
     if (!PicoPin_Reserve(&Pico_Pins, port_pin)) { POST_ERROR("port pin %d is already reserved!", port_pin); return false; }
 
     handle_t   handle = New_Characteristic(name, READ_ONLY, 0, 0, 0, IOTYPE_INPUT, unit_id++);
-    ATT_VALUE* val    = Att_Values_Add(handle, name, IOTYPE_INPUT, (uintptr_t)port_pin, 0, 0, user_desc);
+    ATT_VALUE* val    = Att_Values_Add(handle, name, IOTYPE_INPUT, (uintptr_t)port_pin, GPIO_VALUE_LEN, 0, user_desc);
 
     if (!val) { POST_ERROR("no room for input %s!", name); return false; }
 
@@ -134,6 +165,15 @@ PRIVATE bool IOSERV_Initialize_GPIO_Input(const char* name, uint8_t* port_pins, 
 
     if (gpio_get(port_pin)) { atomic_fetch_or(&last_gpio_state, 1u << port_pin); }   // Start in sync with the pin.
 
+    hard_assert(get_core_num() == 1);
+
+    if (!debounce_pool)
+    {
+        debounce_pool = alarm_pool_create_with_unused_hardware_alarm(PICOPIN_MAX + 1);
+    }
+
+    debounce_ms[port_pin] = DEBOUNCE_MS;
+
     gpio_set_irq_enabled_with_callback(port_pin, GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE, true, &gpio_callback);
 
     return true;
@@ -142,6 +182,8 @@ PRIVATE bool IOSERV_Initialize_GPIO_Input(const char* name, uint8_t* port_pins, 
 
 PRIVATE bool IOSERV_Initialize_GPIO_Output(const char* name, uint8_t* port_pins, size_t pin_count, const char* user_desc)
 {
+    if (!Att_Values_Can_Add(name)) { return POST_ERROR("Can't add '%s'!", name ? name : "?"); }
+    
     UNUSED(pin_count);
 
     uint8_t port_pin = *port_pins;
@@ -149,7 +191,7 @@ PRIVATE bool IOSERV_Initialize_GPIO_Output(const char* name, uint8_t* port_pins,
     if (!PicoPin_Reserve(&Pico_Pins, port_pin)) { POST_ERROR("Can't reserve port pin %d!", port_pin); return false; }
 
     handle_t   handle = New_Characteristic(name, CAN_WRITE, 0, 0, 0, IOTYPE_OUTPUT, unit_id++);
-    ATT_VALUE* val    = Att_Values_Add(handle, name, IOTYPE_OUTPUT, (uintptr_t)port_pin, 0, 0, user_desc);
+    ATT_VALUE* val    = Att_Values_Add(handle, name, IOTYPE_OUTPUT, (uintptr_t)port_pin, GPIO_VALUE_LEN, 0, user_desc);
 
     if (!val) { POST_ERROR("no room for output %s!", name); return false; }
 

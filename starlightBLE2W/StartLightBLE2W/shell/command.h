@@ -142,6 +142,9 @@ typedef struct keyword
 
     const char* help;           // Help string for this keyword (optional).
 
+    uint8_t min_arity;           // Minimum number of arguments expected after the keyword.
+    uint8_t max_arity;           // Maximum number of arguments expected after the keyword.
+    
 } keyword_t;
 
 

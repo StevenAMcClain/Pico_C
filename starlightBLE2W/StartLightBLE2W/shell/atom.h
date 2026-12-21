@@ -36,7 +36,7 @@ typedef enum
     ATOM_TYPE_FLOAT,        // 5 - Floating point.
     ATOM_TYPE_WORD,         // 6 - ASCII word (may be name).
     ATOM_TYPE_OPERATOR,     // 7 - Operator
-    ATOM_TYPE_PUNCT,  // 8 - Punctuation
+    ATOM_TYPE_PUNCT,        // 8 - Punctuation
     ATOM_TYPE_RSTRING,      // 9 - Relative string (stored in i)
     ATOM_TYPE_STRING,       // 10 - String (stored in ptr)
     ATOM_TYPE_ATOM,         // 11 - A pointer to an atom
@@ -135,11 +135,11 @@ extern bool Atom_Is_Number(const atom_t* atom);
 extern bool Atom_Equals(const atom_t* a, const atom_t* b);
 
 //--------------------------------------------------------------------------------
-extern bool Atom_To_Bool  (const atom_t* atom,   uint32_t* value);
-extern bool Atom_To_Number(const atom_t* atom, FLOAT_TYPE* value);
-extern bool Atom_To_I64   (const atom_t* atom,    int64_t* value);
-extern bool Atom_To_U32   (const atom_t* atom,   uint32_t* value);
-
+extern bool Atom_To_Bool  (const atom_t* atom,    uint32_t* value);
+extern bool Atom_To_Number(const atom_t* atom,  FLOAT_TYPE* value);
+extern bool Atom_To_I64   (const atom_t* atom,     int64_t* value);
+extern bool Atom_To_U32   (const atom_t* atom,    uint32_t* value);
+extern bool Atom_To_String(const atom_t* atom, char* buffer, size_t size, const char** value);
 
 extern const char* Atom_TypeString(const atom_t* atom);
 
