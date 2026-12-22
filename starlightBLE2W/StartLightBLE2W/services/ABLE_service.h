@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdatomic.h>
 
 #include <btstack.h>        // For handle_t.
 
@@ -71,6 +72,9 @@ typedef struct att_value_t
                               // STRIP:        pin number
                               // 0 is a valid pin (GP0). For OUTBUS it is a pointer, never NULL when in use.
 
+    uint16_t iohandle_unit;   // Optional unit ID for the hardware binding. For example, a PWM channel number.
+                              // 0 is not a valid unit ID. 0 means "not used".
+
     uint16_t value_len;       // Length of the value buffer (if used).
                               // Most I/O types do not store a value here; they
                               // read/write directly from hardware.
@@ -79,8 +83,8 @@ typedef struct att_value_t
                               // Typically 0 for dynamic I/O characteristics.
                               // Used only if the characteristic maintains state.
 
-    volatile uint32_t cccd_notify;      // Bit n set = the client in slot n has notifications enabled on this value.
-                                        // Written on core 0 (ATT write, connect, disconnect), read from either core.
+    atomic_uint_fast32_t cccd_notify;  // Bit n set = notifications enabled for connection slot n.
+    
     char name[MAX_WORD_SIZE];
                               // Human-readable name for debugging/logging.
                               // Example: "PIN15", "LED0", "BUS1".
@@ -116,7 +120,7 @@ extern handle_t New_Characteristic(const char* name, bool read_only, gatt_unit_t
 
 extern void Dump_Srvs_List(char** buffp, size_t* buffsizep);
 
-extern ATT_VALUE* Att_Values_Add(handle_t handle, const char* name, IOTYPE type, uintptr_t iohandle, uint16_t value_len, uintptr_t value, const char* desc);
+extern ATT_VALUE* Att_Values_Add(handle_t handle, const char* name, IOTYPE type, uintptr_t iohandle, uint16_t iohandle_unit, uint16_t value_len, uintptr_t value, const char* desc);
 
 extern ATT_VALUE* Att_Values_Find_Name(const char* name);
 
@@ -138,7 +142,9 @@ extern void Att_Poll_Changes(void);
 typedef struct ioserv_function
 {
     const char* name;
-    bool     (*init) (const char* name, uint8_t* port_pins, size_t pin_count, const char* desc);
+
+    bool     (*init) (const char* name, uint32_t* port_pins, size_t pin_count, const char* desc);
+
     uint16_t (*read) (ATT_VALUE* att_value, uint8_t* value, uint16_t value_len);
     bool     (*write)(ATT_VALUE* att_value, const uint8_t* buffer, uint16_t buffer_size);
 

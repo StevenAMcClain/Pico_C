@@ -176,6 +176,29 @@ palette_t palette_slice(palette_t p, uint32_t start, uint32_t count) {
     return s;
 }
 
+
+/* ---------- default palette ---------- */
+#define RGB(r, g, b) { F(r), F(g), F(b), F(0) }
+
+static const color_t default_colors[PAL_DEFAULT_COUNT] = {
+    [PAL_BLACK]   = RGB(0, 0, 0),
+    [PAL_RED]     = RGB(1, 0, 0),
+    [PAL_GREEN]   = RGB(0, 1, 0),
+    [PAL_YELLOW]  = RGB(1, 1, 0),
+    [PAL_BLUE]    = RGB(0, 0, 1),
+    [PAL_MAGENTA] = RGB(1, 0, 1),
+    [PAL_CYAN]    = RGB(0, 1, 1),
+    [PAL_WHITE]   = RGB(1, 1, 1),
+};
+
+#undef RGB
+
+void palette_load_default(palette_t p) {
+    for (uint32_t i = 0; i < p.length && i < PAL_DEFAULT_COUNT; i++)
+        p.colors[i] = default_colors[i];
+}
+
+
 /* ---------- palette ops ---------- */
 void palette_fill(palette_t p, color_t c) {
     for (uint32_t i = 0; i < p.length; i++) p.colors[i] = c;

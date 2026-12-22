@@ -42,7 +42,7 @@ PRIVATE const keyword_array_t list_keywords = { ARRAY_SIZE(keyword_list), keywor
 
 
 
-PRIVATE bool device_init(IOTYPE type, const char* name, uint8_t* port_pins, size_t pin_count, const char* desc)
+PRIVATE bool device_init(IOTYPE type, const char* name, uint32_t* port_pins, size_t pin_count, const char* desc)
 {
     const ioserv_function_t* device = io_service_get_device(type);
 
@@ -72,8 +72,6 @@ PUBLIC const atom_t* do_srvs_command(context_t* context, const command_t* match,
 
     if (keyword && keyword->data) 
     {
-        uint8_t expect = keyword->min_arity;
-
         switch (keyword->code)
         {
             case IOTYPE_INPUT: case IOTYPE_OUTPUT: case IOTYPE_PWM: case IOTYPE_STRIP: case IOTYPE_LED: case IOTYPE_OUTBUS: { break; }
@@ -88,7 +86,8 @@ PUBLIC const atom_t* do_srvs_command(context_t* context, const command_t* match,
             }
         }
 
-        uint8_t pins[MAX_PINS];
+        uint8_t expect = keyword->min_arity;
+        uint32_t pins[MAX_PINS];
         size_t pin_count = 0;
 
         if (expect)
@@ -98,11 +97,13 @@ PUBLIC const atom_t* do_srvs_command(context_t* context, const command_t* match,
             while (pin_count < expect)
             {
                 FLOAT_TYPE val = 0;
+
                 atom = argv[1 + pin_count];
 
                 if (Atom_To_Number(atom, &val))
                 {
-                    uint8_t pin = val;
+                    uint32_t pin = val;
+
                     if (pin_is_ok(pin)) { pins[pin_count++] = pin; }
                     else { return POST_ERROR("Invalid pin number %d!", pin); }
                 }

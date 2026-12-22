@@ -9,7 +9,7 @@
 #include "picopins.h"
 #include "picopwm.h"
 
-PRIVATE uint8_t unit_id = 0;
+PRIVATE uint16_t unit_id = 1;
 
 
 PRIVATE bool IOSERV_Write_PWM(ATT_VALUE* att_value, const uint8_t* buf, uint16_t len)
@@ -17,7 +17,7 @@ PRIVATE bool IOSERV_Write_PWM(ATT_VALUE* att_value, const uint8_t* buf, uint16_t
     uint32_t val;
     if (!Att_Get_Val(&val, buf, len)) { return false; }
     
-    if (val > 1000) { val = 1000; }    // clamp input to valid range
+    if (val > 1000) { return POST_ERROR("PWM value must be 0..1000!"); }
 
     bool result = false;
 
@@ -63,25 +63,20 @@ PRIVATE uint16_t IOSERV_Read_PWM(ATT_VALUE* att_value, uint8_t* value, uint16_t 
 }
 
 
-PUBLIC bool IOSERV_Initialize_PWM(const char* name, uint8_t* port_pins, size_t pin_count, const char* user_desc)
+PUBLIC bool IOSERV_Initialize_PWM(const char* name, uint32_t* port_pins, size_t pin_count, const char* user_desc)
 {
     if (!Att_Values_Can_Add(name)) { return POST_ERROR("Can't add '%s'!", name ? name : "?"); }
-    
-    UNUSED(pin_count);
-    
-    uint8_t port_pin = *port_pins;
-
-    if (PicoPin_Reserve(&Pico_Pins, port_pin))
-    {
-        handle_t handle = New_Characteristic(name, CAN_WRITE, GATT_UNIT_PERCENTAGE, GATT_FMT_UINT16, GATT_EXP_DECI, IOTYPE_PWM, unit_id++);
-
-        PicoPWM_Initialize(port_pin, USE_LINEAR);
-
-        return Att_Values_Add(handle, name, IOTYPE_PWM, (uintptr_t)port_pin, PWM_VALUE_LEN, 0, user_desc) != NULL;
+    if (!port_pins || pin_count < 1 || port_pins[0] > PICOPIN_MAX) { return POST_ERROR("Invalid PWM pin!"); }
+    uint8_t pin = port_pins[0];
+    if (!PicoPin_Reserve(&Pico_Pins, pin)) { return POST_ERROR("Can't reserve port pin %u!", pin); }
+    if (!PicoPWM_Initialize(pin, USE_LINEAR)) { PicoPin_Release(&Pico_Pins, pin); return POST_ERROR("PWM initialization failed on pin %u!", pin); }
+    handle_t handle = New_Characteristic(name, CAN_WRITE, GATT_UNIT_PERCENTAGE, GATT_FMT_UINT16, GATT_EXP_DECI, IOTYPE_PWM, unit_id);
+    if (!Att_Values_Add(handle, name, IOTYPE_PWM, (uintptr_t)pin, unit_id, PWM_VALUE_LEN, 0, user_desc)) {
+        PicoPin_Release(&Pico_Pins, pin);
+        return false;
     }
-    else { POST_ERROR("Can't reserve port pin %d!", port_pin); }
-
-    return false;
+    ++unit_id;
+    return true;
 }
 
 

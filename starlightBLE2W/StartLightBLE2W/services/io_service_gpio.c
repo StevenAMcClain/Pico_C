@@ -14,9 +14,10 @@
 
 PRIVATE alarm_pool_t* debounce_pool = NULL;
 
-PRIVATE uint8_t unit_id = 0;
+PRIVATE uint16_t unit_id = 1;
 
 PRIVATE ATT_VALUE* pin_handle[PICOPIN_MAX + 1] = {0};
+PRIVATE bool input_configured[PICOPIN_MAX + 1] = {0};
 
 PRIVATE atomic_uint_fast32_t last_gpio_state = 0;
 
@@ -67,8 +68,8 @@ PRIVATE uint16_t IOSERV_Read_GPIO(ATT_VALUE* att_value, uint8_t* value, uint16_t
             int pin = (int)att_value->iohandle;
             int val = gpio_get(pin);
 
-            if (value_len >= 1) { value[0] = (uint8_t)val; }
-            else { POST_ERROR("value buffer too small(%p, %d)!", value, value_len); }
+            if (value_len < 1) { return 0; }
+            value[0] = (uint8_t)val;
         }
         rval = 1;   // One byte value.
     }
@@ -139,67 +140,49 @@ PRIVATE void gpio_update(uint pin)
 PRIVATE void gpio_callback(uint port_pin, uint32_t events)
 {
     UNUSED(events);
-    if (port_pin <= PICOPIN_MAX) { gpio_update(port_pin); }
+    if (port_pin <= PICOPIN_MAX && input_configured[port_pin]) { gpio_update(port_pin); }
 }
 
 
-PRIVATE bool IOSERV_Initialize_GPIO_Input(const char* name, uint8_t* port_pins, size_t pin_count, const char* user_desc)
+PRIVATE bool IOSERV_Initialize_GPIO_Input(const char* name, uint32_t* port_pins, size_t pin_count, const char* user_desc)
 {
     if (!Att_Values_Can_Add(name)) { return POST_ERROR("Can't add '%s'!", name ? name : "?"); }
-    
-    UNUSED(pin_count);
-
-    uint8_t port_pin = *port_pins;
-
-    if (!PicoPin_Reserve(&Pico_Pins, port_pin)) { POST_ERROR("port pin %d is already reserved!", port_pin); return false; }
-
-    handle_t   handle = New_Characteristic(name, READ_ONLY, 0, 0, 0, IOTYPE_INPUT, unit_id++);
-    ATT_VALUE* val    = Att_Values_Add(handle, name, IOTYPE_INPUT, (uintptr_t)port_pin, GPIO_VALUE_LEN, 0, user_desc);
-
-    if (!val) { POST_ERROR("no room for input %s!", name); return false; }
-
-    pin_handle[port_pin] = val;                  // Before the IRQ can fire.
-
-    gpio_init(port_pin);
-    gpio_set_dir(port_pin, GPIO_IN);
-
-    if (gpio_get(port_pin)) { atomic_fetch_or(&last_gpio_state, 1u << port_pin); }   // Start in sync with the pin.
-
+    if (!port_pins || pin_count < 1 || port_pins[0] > PICOPIN_MAX) { return POST_ERROR("Invalid GPIO input pin!"); }
+    uint8_t pin = port_pins[0];
+    if (!PicoPin_Reserve(&Pico_Pins, pin)) { return POST_ERROR("Pin %u is already reserved!", pin); }
     hard_assert(get_core_num() == 1);
+    if (!debounce_pool) debounce_pool = alarm_pool_create_with_unused_hardware_alarm(PICOPIN_MAX + 1);
+    if (!debounce_pool) { PicoPin_Release(&Pico_Pins, pin); return POST_ERROR("Unable to create debounce alarm pool!"); }
 
-    if (!debounce_pool)
-    {
-        debounce_pool = alarm_pool_create_with_unused_hardware_alarm(PICOPIN_MAX + 1);
-    }
+    handle_t handle = New_Characteristic(name, READ_ONLY, 0, 0, 0, IOTYPE_INPUT, unit_id);
+    ATT_VALUE* val = Att_Values_Add(handle, name, IOTYPE_INPUT, (uintptr_t)pin, unit_id, GPIO_VALUE_LEN, 0, user_desc);
+    if (!val) { PicoPin_Release(&Pico_Pins, pin); return POST_ERROR("Unable to register input '%s'!", name); }
 
-    debounce_ms[port_pin] = DEBOUNCE_MS;
-
-    gpio_set_irq_enabled_with_callback(port_pin, GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE, true, &gpio_callback);
-
+    pin_handle[pin] = val;
+    gpio_init(pin); gpio_set_dir(pin, GPIO_IN);
+    bool initial = gpio_get(pin);
+    if (initial) atomic_fetch_or(&last_gpio_state, (uint_fast32_t)1u << pin);
+    else atomic_fetch_and(&last_gpio_state, ~((uint_fast32_t)1u << pin));
+    last_change_time[pin] = to_ms_since_boot(get_absolute_time());
+    debounce_ms[pin] = DEBOUNCE_MS;
+    input_configured[pin] = true;
+    gpio_set_irq_enabled_with_callback(pin, GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE, true, &gpio_callback);
+    ++unit_id;
     return true;
 }
 
 
-PRIVATE bool IOSERV_Initialize_GPIO_Output(const char* name, uint8_t* port_pins, size_t pin_count, const char* user_desc)
+PRIVATE bool IOSERV_Initialize_GPIO_Output(const char* name, uint32_t* port_pins, size_t pin_count, const char* user_desc)
 {
     if (!Att_Values_Can_Add(name)) { return POST_ERROR("Can't add '%s'!", name ? name : "?"); }
-    
-    UNUSED(pin_count);
-
-    uint8_t port_pin = *port_pins;
-
-    if (!PicoPin_Reserve(&Pico_Pins, port_pin)) { POST_ERROR("Can't reserve port pin %d!", port_pin); return false; }
-
-    handle_t   handle = New_Characteristic(name, CAN_WRITE, 0, 0, 0, IOTYPE_OUTPUT, unit_id++);
-    ATT_VALUE* val    = Att_Values_Add(handle, name, IOTYPE_OUTPUT, (uintptr_t)port_pin, GPIO_VALUE_LEN, 0, user_desc);
-
-    if (!val) { POST_ERROR("no room for output %s!", name); return false; }
-
-    pin_handle[port_pin] = val;
-
-    gpio_init(port_pin);
-    gpio_set_dir(port_pin, GPIO_OUT);
-
+    if (!port_pins || pin_count < 1 || port_pins[0] > PICOPIN_MAX) { return POST_ERROR("Invalid GPIO output pin!"); }
+    uint8_t pin = port_pins[0];
+    if (!PicoPin_Reserve(&Pico_Pins, pin)) { return POST_ERROR("Can't reserve port pin %u!", pin); }
+    handle_t handle = New_Characteristic(name, CAN_WRITE, 0, 0, 0, IOTYPE_OUTPUT, unit_id);
+    ATT_VALUE* val = Att_Values_Add(handle, name, IOTYPE_OUTPUT, (uintptr_t)pin, unit_id, GPIO_VALUE_LEN, 0, user_desc);
+    if (!val) { PicoPin_Release(&Pico_Pins, pin); return POST_ERROR("Unable to register output '%s'!", name); }
+    gpio_init(pin); gpio_set_dir(pin, GPIO_OUT);
+    ++unit_id;
     return true;
 }
 

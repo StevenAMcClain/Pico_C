@@ -81,6 +81,7 @@ typedef struct att_value_t
                               // Used only if the characteristic maintains state.
 
     atomic_uint_fast32_t cccd_notify;  // Bit n set = notifications enabled for connection slot n.
+    
     char name[MAX_WORD_SIZE];
                               // Human-readable name for debugging/logging.
                               // Example: "PIN15", "LED0", "BUS1".

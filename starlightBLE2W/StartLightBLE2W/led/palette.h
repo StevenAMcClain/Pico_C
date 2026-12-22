@@ -97,4 +97,13 @@ void  palette_saturate(palette_t p, FLOAT_TYPE k);
 void  palette_fade_to(palette_t p, color_t target, FLOAT_TYPE t);
 void  palette_rgb_to_rgbw(palette_t p);   /* extract white from each entry's RGB */
 
+enum {
+    PAL_BLACK = 0, PAL_RED,     PAL_GREEN, PAL_YELLOW,
+    PAL_BLUE,      PAL_MAGENTA, PAL_CYAN,  PAL_WHITE,
+    PAL_DEFAULT_COUNT            /* 8 */
+};
+
+/* Copy the default colours into p (up to min(p.length, 8) entries). */
+void palette_load_default(palette_t p);
+
 #endif /* PALETTE_H */

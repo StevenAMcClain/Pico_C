@@ -10,136 +10,84 @@
 #include "error.h"
 #include "picopins.h"
 
-PRIVATE uint8_t unit_id = 0;
+PRIVATE uint16_t unit_id = 1;
 
 
 PRIVATE bool IOSERV_Write_Bus(ATT_VALUE* att_value, const uint8_t* buf, uint16_t len)
 {
+    if (!att_value || !att_value->iohandle) { return POST_ERROR("No bus pin list!"); }
+
     uint32_t val;
+
     if (!Att_Get_Val(&val, buf, len)) { return false; }
 
-    bool result = false;
+    uint8_t* pins = (uint8_t*)att_value->iohandle;
 
-    if (att_value->iohandle)
+    for (size_t i = 0; i < MAX_PICOPINS && pins[i] != BAD_PIN_NUMBER; ++i)
     {
-        uint8_t* pins = (uint8_t*)att_value->iohandle;
-        gpio_mask_t mask = 0x00000001;
-
-        for (int i=0; i < MAX_PICOPINS; ++i)
-        {
-            if (*pins == BAD_PIN_NUMBER) { break; }
-
-            gpio_put(*pins, (val & mask));
-            result = true;
-
-            mask <<= 1;
-            ++pins;
-        }
+        gpio_put(pins[i], (val >> i) & 1u);
     }
-    else { POST_ERROR("No io handle!"); }
-
-    return result;
+    return true;
 }
-
 
 PRIVATE uint16_t IOSERV_Read_Bus(ATT_VALUE* att_value, uint8_t* value, uint16_t value_len)
 {
-    uint16_t rval = 0;
-
-    if (att_value->iohandle)
-    {
-        if (value)
-        {
-            uint8_t* pins = (uint8_t*)att_value->iohandle;
-            gpio_mask_t val = 0;
-
-            gpio_mask_t mask = 0x00000001;
-            int i;
-            for (i=0; i < MAX_PICOPINS; ++i)
-            {
-                if (*pins == BAD_PIN_NUMBER) { break; }
-
-                val |= gpio_get(*pins) ? mask : 0;
-
-                mask <<= 1;
-                ++pins;
-            }
-
-            if (value_len >= 4)
-            {
-                value[0] =  val;
-                value[1] = (val >> 8) & 0xFF;
-                value[2] = (val >> 16) & 0xFF;
-                value[3] = (val >> 24) & 0xFF;
-                
-                rval = 4;   // Four byte value.
-            }
-            else { POST_ERROR("Value buffer too small(%p, %d)!", value, value_len); }
-        }
-        else { rval = 4; }   // Four byte value.
-    }
-    else { POST_ERROR("No io handle!"); }
-
-    return rval;
+    if (!att_value || !att_value->iohandle) { return 0; }
+    if (!value) { return BUS_VALUE_LEN; }
+    if (value_len < BUS_VALUE_LEN) { return 0; }
+    uint8_t* pins = (uint8_t*)att_value->iohandle;
+    uint32_t val = 0;
+    for (size_t i = 0; i < MAX_PICOPINS && pins[i] != BAD_PIN_NUMBER; ++i)
+        if (gpio_get(pins[i])) { val |= (uint32_t)1u << i; }
+    value[0] = (uint8_t)val; value[1] = (uint8_t)(val >> 8);
+    value[2] = (uint8_t)(val >> 16); value[3] = (uint8_t)(val >> 24);
+    return BUS_VALUE_LEN;
 }
 
-
-PRIVATE bool IOSERV_Initialize_OutBus(const char* name, uint8_t* port_pins, size_t pin_count, const char* user_desc)
+PRIVATE bool IOSERV_Initialize_OutBus(const char* name, uint32_t* port_pins, size_t pin_count, const char* user_desc)
 {
-    if (!Att_Values_Can_Add(name)) { return POST_ERROR("Can't add '%s'!", name ? name : "?"); }
-    
     static int next_bus = 0;
-    static uint8_t bus_pins[MAX_BUSSES][MAX_PICOPINS + 1] = {0};     // +1 for the BAD_PIN_NUMBER 
+    static uint8_t bus_pins[MAX_BUSSES][MAX_PICOPINS + 1];
+    if (!Att_Values_Can_Add(name)) { return POST_ERROR("Can't add '%s'!", name ? name : "?"); }
+    if (!port_pins || pin_count == 0 || pin_count > MAX_PICOPINS) { return POST_ERROR("Invalid BUS pin list!"); }
+    if (next_bus >= MAX_BUSSES) { return POST_ERROR("Maximum number of BUS services reached!"); }
 
-    if (!pin_count)               { return POST_ERROR("BUS must have at least one pin!"); }
-    if (pin_count > MAX_PICOPINS) { return POST_ERROR("BUS supports max %d pins!", MAX_PICOPINS); }
+    for (size_t i = 0; i < pin_count; ++i) {
+        if (port_pins[i] > PICOPIN_MAX) { return POST_ERROR("Invalid pin %lu!", port_pins[i]); }
+        for (size_t j = 0; j < i; ++j) if (port_pins[j] == port_pins[i]) { return POST_ERROR("Duplicate BUS pin %lu!", port_pins[i]); }
+    }
 
-    bool result = false;
+    size_t reserved = 0;
 
-    if (next_bus < MAX_BUSSES)
+    for (; reserved < pin_count; ++reserved) 
     {
-        int reserved = 0;
-
-        for (size_t i=0; i < pin_count; ++i)
+        if (!PicoPin_Reserve(&Pico_Pins, port_pins[reserved])) 
         {
-            uint8_t port_pin = port_pins[i];
-            
-            if (PicoPin_isReserved(&Pico_Pins, port_pin))
-            {
-                POST_ERROR("Pin %d is already reserved!", port_pin);
-                ++reserved;
-            }
-        }
+            while (reserved) { --reserved; PicoPin_Release(&Pico_Pins, port_pins[reserved]); }
 
-        if (!reserved)
-        {
-            handle_t handle = New_Characteristic(name, CAN_WRITE, 0, 0, 0, IOTYPE_OUTBUS, unit_id++);
-
-            uint8_t* bus = &bus_pins[next_bus++][0];
-            uint8_t* bptr = bus;
-
-            for (size_t i=0; i < pin_count; ++i)
-            {
-                uint8_t port_pin = port_pins[i];
-
-                *bptr++ = port_pin;
-
-                if (PicoPin_Reserve(&Pico_Pins, port_pin))
-                {
-                    gpio_init(port_pin);
-                    gpio_set_dir(port_pin, GPIO_OUT);    // output on GPIO PORT_PIN
-                }
-                else { POST_ERROR("Can't reserve pin %d!", port_pin); }
-            }
-            *bptr = BAD_PIN_NUMBER;
-
-            result = Att_Values_Add(handle, name, IOTYPE_OUTBUS, (uintptr_t)bus, BUS_VALUE_LEN, 0, user_desc) != NULL;
+            return POST_ERROR("Can't reserve pin %lu!", port_pins[reserved]);
         }
     }
 
-    return result;
-}
+    uint8_t* bus = bus_pins[next_bus];
 
+    memcpy(bus, port_pins, pin_count);
+    bus[pin_count] = BAD_PIN_NUMBER;
+
+    for (size_t i = 0; i < pin_count; ++i) { gpio_init(port_pins[i]); gpio_set_dir(port_pins[i], GPIO_OUT); }
+
+    handle_t handle = New_Characteristic(name, CAN_WRITE, 0, 0, 0, IOTYPE_OUTBUS, unit_id);
+
+    if (!Att_Values_Add(handle, name, IOTYPE_OUTBUS, (uintptr_t)bus, unit_id, BUS_VALUE_LEN, 0, user_desc)) 
+    {
+        for (size_t i = 0; i < pin_count; ++i) PicoPin_Release(&Pico_Pins, port_pins[i]);
+        return false;
+    }
+
+    ++next_bus; ++unit_id;
+
+    return true;
+}
 
 PUBLIC ioserv_function_t IOServ_Output_Bus = 
 {

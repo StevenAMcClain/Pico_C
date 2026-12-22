@@ -10,7 +10,6 @@
 #include <bluetooth.h>
 #include <ble/att_db_util.h>
 
-// #include "config.h"
 #include "conn.h"
 #include "error.h"
 #include "notifier.h"
@@ -329,6 +328,7 @@ PUBLIC bool Att_Apply_Write(handle_t handle, const uint8_t* buffer, uint16_t buf
     if (handle != att_value->handle) { return false; }      // CCCDs are handled per slot in IO_Service_Write().
 
     if (!buffer || buffer_size == 0) { return false; }
+    
     bool ok = device_write(att_value->type, att_value, buffer, buffer_size);
 
     if (!ok) { POST_ERROR("can't handle iotype %d!\n", att_value->type); }

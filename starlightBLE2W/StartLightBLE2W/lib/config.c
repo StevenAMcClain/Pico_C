@@ -119,7 +119,7 @@ PRIVATE bool checks_match(const char* configp, uint32_t read_count, uint32_t rea
 
 //-----------------------------------------------------------------------------------------------------------------------------------------------------
 
-PRIVATE bool device_init(IOTYPE type, char* name, uint8_t* port_pins, size_t pin_count, const char* desc)
+PRIVATE bool device_init(IOTYPE type, char* name, uint32_t* port_pins, size_t pin_count, const char* desc)
 {
     const ioserv_function_t* device = io_service_get_device(type);
 
@@ -288,7 +288,7 @@ PRIVATE IOTYPE parse_pin_type(const char** configp)
 #define ALLOW_SKIP true
 #define NO_SKIP false
 
-PRIVATE bool read_pin_number(const char** configp, uint8_t* pin_number, uint8_t* pin_count, size_t max_pins, bool allow_skip)
+PRIVATE bool read_pin_number(const char** configp, uint32_t* pin_number, uint8_t* pin_count, size_t max_pins, bool allow_skip)
 {
     const char* p = *configp;
     bool result = false;
@@ -376,7 +376,7 @@ PRIVATE bool parse_pins(const char* configp, bool apply_config)
 
             if (type == IOTYPE_STRIP)
             {
-                uint8_t pin_num[1] = { [0] = 0xFF };
+                uint32_t pin_num[1] = { [0] = 0xFF };
                 uint8_t pin_count;
 
                 if (read_pin_number(&configp, pin_num, &pin_count, 1, false))         // Read pin number.
@@ -425,7 +425,7 @@ PRIVATE bool parse_pins(const char* configp, bool apply_config)
             }
             else if (type != IOTYPE_NONE)
             {
-                uint8_t pin_num[MAX_PIN_NUMBERS] = {[0 ... (MAX_PIN_NUMBERS-1)] = BAD_PIN_NUMBER};
+                uint32_t pin_num[MAX_PIN_NUMBERS] = {[0 ... (MAX_PIN_NUMBERS-1)] = BAD_PIN_NUMBER};
                 uint8_t pin_count;
                 size_t max_pins = (type == IOTYPE_OUTBUS || type == IOTYPE_LED) ? MAX_PIN_NUMBERS : 1;
                 bool allow_skip = type == IOTYPE_LED ? ALLOW_SKIP : NO_SKIP;
@@ -437,7 +437,7 @@ PRIVATE bool parse_pins(const char* configp, bool apply_config)
 
                     if (parse_name_desc(&configp, name, desc))
                     {
-                        DBG(0, DEBUG_CONFIG, "pin %u, type %d, name '%s', desc '%s'\n", pin_num[0], type, name, desc);
+                        DBG(0, DEBUG_CONFIG, "pin %lu, type %d, name '%s', desc '%s'\n", pin_num[0], type, name, desc);
 
                         if (apply_config)
                         {
