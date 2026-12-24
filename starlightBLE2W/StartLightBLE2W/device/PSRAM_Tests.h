@@ -27,7 +27,9 @@ typedef struct
     size_t bytes_tested;
 } PSRAM_Test_Report;
 
-bool PSRAM_Test(PSRAM_Test_Report *report);
+extern bool PSRAM_Test(PSRAM_Test_Report *report);
+
+extern void do_PSRAM_Tests(void);
 
 #endif // PSRAM_TESTS_H
 

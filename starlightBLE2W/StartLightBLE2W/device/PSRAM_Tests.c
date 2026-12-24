@@ -1,5 +1,8 @@
 // File: PSRAM_Tests.c
 
+#include "common.h"
+
+#ifdef DO_PSRAM_TEST
 #include "PSRAM_Tests.h"
 
 #include <stdio.h>
@@ -501,5 +504,34 @@ finished:
 
     return r->result == PSRAM_TEST_OK;
 }
+
+
+PUBLIC void do_PSRAM_Tests(void)
+{
+    sleep_ms(2000);
+
+    printf("\nStarting PSRAM diagnostics...\n");
+
+    PSRAM_Test_Report report;
+
+    bool success = PSRAM_Test(&report);
+
+    if (success)
+    {
+        printf("\nALL PSRAM TESTS PASSED\n");
+    }
+    else
+    {
+        printf("\nPSRAM TEST FAILURE\n");
+        printf("Test: %u\n", report.test_number);
+        printf("Address: 0x%08lx\n",
+               (unsigned long)report.address);
+    }
+
+    while (true)
+        tight_loop_contents();
+}
+#endif // DO_PSRAM_TEST
+
 
 // Endfile: PSRAM_Tests.c

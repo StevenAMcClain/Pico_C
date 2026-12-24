@@ -3,10 +3,15 @@
 #include "common.h"
 #include "balloc.h"
 
+#include <hardware/structs/qmi.h>
 #include <hardware/structs/xip.h>
 #include <hardware/sync.h>
 
 #include <pico/stdlib.h>
+
+#ifdef DO_PSRAM_TEST
+#include "PSRAM_Tests.h"
+#endif
 
 
 #define GPIO_PSRAM_CS 47    // Chip Select pin for PSRAM (GPIO 47 on Raspberry Pi Pico)
@@ -34,6 +39,23 @@ PUBLIC bool     PSRAM_Ready  = false;
 PUBLIC balloc_h PSRAM_Balloc = NIL;
 
 
+#ifdef PICO_USE_PSRAM
+PRIVATE void PSRAM_Set_Clock_75MHz(void)
+{
+    uint32_t timing = qmi_hw->m[1].timing;
+
+    // Preserve all timing settings except CLKDIV.
+    timing &= ~0xFFu;
+    timing |= 2u;
+
+    qmi_hw->m[1].timing = timing;
+
+    printf("QMI M1_TIMING = %08lX\n",
+           (unsigned long)qmi_hw->m[1].timing);
+}
+#endif
+
+
 PRIVATE inline bool psram_ready(void) 
 {
     volatile uint32_t *p = (uint32_t*)BALLOC_START_UNCACHED;
@@ -50,7 +72,12 @@ PUBLIC balloc_h PSram_Init(void)
 #ifdef PICO_USE_PSRAM
     gpio_set_function(GPIO_PSRAM_CS, GPIO_FUNC_XIP_CS1);    // 1. Configure the PSRAM Chip Select Pin (GPIO 47) for XIP CS1
     xip_ctrl_hw->ctrl |= XIP_CTRL_WRITABLE_M1_BITS;         // 2. Enable write access to the external XIP memory region (PSRAM)
+    PSRAM_Set_Clock_75MHz();
 #endif
+#ifdef DO_PSRAM_TEST
+    do_PSRAM_Tests();
+#endif
+
     PSRAM_Ready = psram_ready();
 
     if (PSRAM_Ready)

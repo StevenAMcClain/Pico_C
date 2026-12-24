@@ -3,6 +3,9 @@
 #ifndef COMMON_H
 #define COMMON_H
 
+//#define DO_PSRAM_TEST       // Test PSRAM - Nothing else runs.
+
+
 // #define BOARD_PICO_W 1
 // #define BOARD_PICO2_W 1
 // #define BOARD_PICO_W_PLUS 1

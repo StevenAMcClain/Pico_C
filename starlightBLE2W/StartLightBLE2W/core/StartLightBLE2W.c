@@ -57,52 +57,6 @@ PRIVATE void halt_forever(const char* msg)
     }
 }
 
-#include "PSRAM_Tests.h"
-
-PRIVATE void do_PSRAM_Test(void)
-{
-    sleep_ms(2000);
-
-    printf("\nStarting PSRAM diagnostics...\n");
-
-    PSRAM_Test_Report report;
-
-    bool success = PSRAM_Test(&report);
-
-    if (success)
-    {
-        printf("\nALL PSRAM TESTS PASSED\n");
-    }
-    else
-    {
-        printf("\nPSRAM TEST FAILURE\n");
-        printf("Test: %u\n", report.test_number);
-        printf("Address: 0x%08lx\n",
-               (unsigned long)report.address);
-    }
-
-    while (true)
-        tight_loop_contents();
-}
-
-// #include "hardware/structs/qmi.h"
-
-#include "hardware/structs/qmi.h"
-
-void PSRAM_Set_Clock_75MHz(void)
-{
-    uint32_t timing = qmi_hw->m[1].timing;
-
-    // Preserve all timing settings except CLKDIV.
-    timing &= ~0xFFu;
-    timing |= 2u;
-
-    qmi_hw->m[1].timing = timing;
-
-    printf("QMI M1_TIMING = %08lX\n",
-           (unsigned long)qmi_hw->m[1].timing);
-}
-
 
 // Entry point, runs on core 0. Brings up stdio and hardware, then hands
 // control to the BLE stack, which owns core 0 for the life of the program.
@@ -137,10 +91,6 @@ PUBLIC int main(void)
     // External PSRAM must be up before anything allocates from it.
     //
     if (!PSram_Init()) { halt_forever("PSram_Init failed"); }
-
-    PSRAM_Set_Clock_75MHz();
-
-    do_PSRAM_Test();
 
 /// --------------------------------- NEVER GETS HERE.
 
