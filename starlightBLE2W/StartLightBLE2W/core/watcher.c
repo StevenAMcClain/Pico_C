@@ -57,26 +57,59 @@ PRIVATE void watcher_dump(msglog_t* l, const char* header)
 {
     dump_chunk_t chunk = { .len = 0 };
 
-    if (header) { printf("!!!! Watcher buffer full: flushing !!!!\n"); }
+    if (header) printf("!!!! Watcher buffer full: flushing !!!!\n");
 
     MSGLOG_FOREACH(l, line)
     {
         chunk_add(&chunk, line, strlen(line));
     }
 
-    if (l->dropped || l->truncated)
+    uint32_t dropped = 0;
+    uint32_t truncated = 0;
+    MsgLog_Take_Counters(l, &dropped, &truncated);
+
+    if (dropped || truncated)
     {
         char note[64];
-        int len = snprintf(note, sizeof(note), "[watcher: %lu dropped, %lu truncated]",
-                           (unsigned long)l->dropped, (unsigned long)l->truncated);
-
-        if (len > 0) { chunk_add(&chunk, note, (size_t)len < sizeof(note) ? (size_t)len : sizeof(note) - 1); }
-
-        l->dropped   = 0;
-        l->truncated = 0;
+        int len = snprintf(note, sizeof(note),
+                           "[watcher: %lu dropped, %lu truncated]",
+                           (unsigned long)dropped, (unsigned long)truncated);
+        if (len > 0)
+        {
+            size_t n = (size_t)len;
+            if (n >= sizeof(note)) n = sizeof(note) - 1;
+            chunk_add(&chunk, note, n);
+        }
     }
 
     chunk_flush(&chunk);
+}
+
+PUBLIC void Watcher_Report_Stats(void)
+{
+    uint32_t dropped = 0;
+    uint32_t truncated = 0;
+
+    MsgLog_Take_Counters(&watcher_log,
+                         &dropped,
+                         &truncated);
+
+    if (dropped || truncated)
+    {
+        printf("[watcher log] dropped=%lu truncated=%lu\n",
+               (unsigned long)dropped,
+               (unsigned long)truncated);
+    }
+}
+
+PUBLIC bool Watcher_Copy_Line(size_t index,
+                              char* buffer,
+                              size_t buffer_size)
+{
+    return MsgLog_Copy_Line(&watcher_log,
+                            index,
+                            buffer,
+                            buffer_size);
 }
 
 
@@ -87,28 +120,26 @@ PUBLIC void Watcher_Dump(void)                               { MsgLog_Dump(&watc
 PUBLIC void Watcher_Flush(void)                              { MsgLog_Flush(&watcher_log, NULL); }
 
 
-// O(n): walks the packed lines. Same contract as before.
-// Not locked: call from the same core that posts, or when posting is quiet.
-PUBLIC bool Watcher_Get_Watcher_Line(size_t n, char** watcher_line)
-{
-    if (!watcher_line) { return false; }
+// // O(n): walks the packed lines. Same contract as before.
+// // Not locked: call from the same core that posts, or when posting is quiet.
+// PUBLIC bool Watcher_Get_Watcher_Line(size_t n, char** watcher_line)
+// {
+//     if (!watcher_line) { return false; }
 
-    *watcher_line = NULL;
+//     *watcher_line = NULL;
 
-    MSGLOG_FOREACH(&watcher_log, line)
-    {
-        if (n-- == 0) { *watcher_line = line; return true; }
-    }
+//     MSGLOG_FOREACH(&watcher_log, line)
+//     {
+//         if (n-- == 0) { *watcher_line = line; return true; }
+//     }
 
-    return false;
-}
+//     return false;
+// }
 
 
 PUBLIC void Watcher_Post(const char* fmt, ...)
 {
-    // Cheap early-out so we don't format a message that will be rejected. MsgLog_Add
-    // re-checks under the lock, so a stale read here is harmless.
-    if (watcher_log.busy) { ++watcher_log.dropped; return; }
+    if (!fmt) return;
 
     // On the stack: each caller (either core) gets its own buffer, and MsgLog_Add copies
     // the text before returning, so nested or concurrent posts can't corrupt it.
@@ -124,6 +155,12 @@ PUBLIC void Watcher_Post(const char* fmt, ...)
     DBG(0, DEBUG_WATCH, "WATCHER_POST: %s\n", msg);
 
     MsgLog_Add(&watcher_log, msg, (size_t)n >= sizeof(msg));
+}
+
+
+PUBLIC void Watcher_Init(void)
+{
+    MsgLog_Init(&watcher_log);
 }
 
 

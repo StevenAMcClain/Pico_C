@@ -48,9 +48,9 @@ PUBLIC const char* Atom_TypeString(const atom_t* atom)
     {
         case ATOM_TYPE_BYTE:
         {
-                 if (fmt == ATOM_FLAG_IS_BINARY)      { result = "(bin)";  }
-            else if (fmt == ATOM_FLAG_IS_CHARACTER)   { result = "(char)"; }
-            else if (fmt == ATOM_FLAG_IS_HEXIDECIMAL) { result = "(hex)";  }
+                 if (fmt == ATOM_FLAG_IS_BINARY)      { result = "(binb)";  }
+            else if (fmt == ATOM_FLAG_IS_CHARACTER)   { result = "(charb)"; }
+            else if (fmt == ATOM_FLAG_IS_HEXIDECIMAL) { result = "(hexb)";  }
             else                                      { result = "(byte)"; }
             break;
         }
@@ -60,15 +60,15 @@ PUBLIC const char* Atom_TypeString(const atom_t* atom)
             // this has to branch on flag the same way ATOM_toString does -
             // otherwise the two disagree on the prefix for a signed
             // hex/bin parameter.
-                 if (fmt == ATOM_FLAG_IS_BINARY)      { result = "(bin)"; }
-            else if (fmt == ATOM_FLAG_IS_HEXIDECIMAL) { result = "(hex)"; }
+                 if (fmt == ATOM_FLAG_IS_BINARY)      { result = "(bini)"; }
+            else if (fmt == ATOM_FLAG_IS_HEXIDECIMAL) { result = "(hexi)"; }
             else                                      { result = "(int)"; }
             break;
         }
         case ATOM_TYPE_UINT:
         {
-                 if (fmt == ATOM_FLAG_IS_BINARY)      { result = "(ubin)"; }
-            else if (fmt == ATOM_FLAG_IS_HEXIDECIMAL) { result = "(uhex)"; }
+                 if (fmt == ATOM_FLAG_IS_BINARY)      { result = "(binu)"; }
+            else if (fmt == ATOM_FLAG_IS_HEXIDECIMAL) { result = "(hexu)"; }
             else                                      { result = "(uint)"; }
             break;
         }

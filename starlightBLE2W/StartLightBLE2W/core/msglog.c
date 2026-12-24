@@ -47,10 +47,12 @@ PRIVATE void MsgLog_Dump_Busy(msglog_t* l, const char* header)
 
 PRIVATE void msglog_ensure(msglog_t* l)
 {
-    // Safe without a lock: the first call happens on core 0 before core 1 is launched.
+    // Lazy initialization is retained for compatibility, but is only safe before
+    // the second core starts. Prefer MsgLog_Init() during single-core startup.
     if (!l->inited)
     {
         critical_section_init(&l->lock);
+        __dmb();
         l->inited = true;
     }
 }
@@ -62,14 +64,22 @@ PUBLIC void MsgLog_Init(msglog_t* l)
 
     msglog_ensure(l);
 
-    l->buff = NULL;
-    l->size = 0;
-    l->bptr = NULL;
-    l->free = 0;
+    // Initialization is a startup-only operation. Do not call while another
+    // core is using this log.
+    critical_section_enter_blocking(&l->lock);
 
-    l->busy = false;
-    l->dropped = 0;
-    l->truncated = 0;
+    if (!l->busy)
+    {
+        l->buff = NULL;
+        l->size = 0;
+        l->bptr = NULL;
+        l->free = 0;
+        l->busy = false;
+        l->dropped = 0;
+        l->truncated = 0;
+    }
+
+    critical_section_exit(&l->lock);
 }
 
 
@@ -132,6 +142,54 @@ PUBLIC bool MsgLog_Posted(const msglog_t* l)
     critical_section_exit(lock);
 
     return posted;
+}
+
+
+PUBLIC bool MsgLog_Copy_Line(msglog_t* l,
+                             size_t index,
+                             char* buffer,
+                             size_t buffer_size)
+{
+    if (!l || !buffer || buffer_size == 0)
+    {
+        return false;
+    }
+
+    buffer[0] = '\0';
+
+    msglog_ensure(l);
+
+    critical_section_enter_blocking(&l->lock);
+
+    bool found = false;
+
+    if (l->buff && !l->busy)
+    {
+        char* p = l->buff;
+
+        while (p < l->bptr)
+        {
+            size_t len = strlen(p);
+
+            if (index == 0)
+            {
+                if (len < buffer_size)
+                {
+                    memcpy(buffer, p, len + 1);
+                    found = true;
+                }
+
+                break;
+            }
+
+            --index;
+            p += len + 1;
+        }
+    }
+
+    critical_section_exit(&l->lock);
+
+    return found;
 }
 
 
@@ -287,5 +345,31 @@ PUBLIC void MsgLog_Flush(msglog_t* l, const char* header)
 }
 
 
-// End file: msglog.c
+// -----------------------------------------------------------------------------
+// Diagnostic counters
+// -----------------------------------------------------------------------------
 
+PUBLIC void MsgLog_Take_Counters(msglog_t* l, uint32_t* dropped, uint32_t* truncated)
+{
+    if (!l) return;
+
+    msglog_ensure(l);
+    critical_section_enter_blocking(&l->lock);
+
+    if (dropped)
+    {
+        *dropped = l->dropped;
+        l->dropped = 0;
+    }
+
+    if (truncated)
+    {
+        *truncated = l->truncated;
+        l->truncated = 0;
+    }
+
+    critical_section_exit(&l->lock);
+}
+
+
+// End file: msglog.c

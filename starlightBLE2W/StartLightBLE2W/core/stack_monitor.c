@@ -125,22 +125,35 @@ PUBLIC void Core1_Setup_Stack_Monitor(void)
 
 // ---- Report -----------------------------------------------------------------
 
-PUBLIC void Stack_Monitor_Report(const char *name, int core) 
+PUBLIC void Stack_Monitor_Report(const char *name, int core)
 {
-    stack_region_t region = core == 0 ? stack_region_0 : stack_region_1;
-
-    size_t total = stack_size_bytes(region);
-    size_t used  = stack_used_max(region);
-    printf("[stack %s] size=%u used_max=%u free_min=%u (%u%%) overflow=%s\n",
-           name,
-           (unsigned)total, (unsigned)used, (unsigned)stack_free_min(region),
-           (unsigned)((used * 100u) / total),
-           stack_overflowed(region) ? "YES" : "no");
-
-    if (stack_overflowed(region)) {
-        printf("!!! core0 stack overflow\n");
-        // handle: log, reboot via watchdog, etc.
+    if (core != 0 && core != 1)
+    {
+        printf("[stack] invalid core number: %d\n", core);
+        return;
     }
+
+    stack_region_t region = (core == 0) ? stack_region_0 : stack_region_1;
+    size_t total = stack_size_bytes(region);
+
+    if (!region.bottom || !region.top || total == 0)
+    {
+        printf("[stack %s] invalid or uninitialized stack region\n",
+               name ? name : "?");
+        return;
+    }
+
+    size_t used = stack_used_max(region);
+    size_t free_min = stack_free_min(region);
+    unsigned percent = (unsigned)((used * 100u) / total);
+    bool overflow = stack_overflowed(region);
+
+    printf("[stack %s] size=%u used_max=%u free_min=%u (%u%%) overflow=%s\n",
+           name ? name : "?", (unsigned)total, (unsigned)used,
+           (unsigned)free_min, percent, overflow ? "YES" : "no");
+
+    if (overflow)
+        printf("!!! core%d stack overflow\n", core);
 }
 
 

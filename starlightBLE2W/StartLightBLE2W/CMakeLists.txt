@@ -81,17 +81,23 @@ add_executable(StartLightBLE2W
     core/StartLightBLE2W.c 
 
     commands/cmd_table.c
+    commands/cmd_bin.c
+    commands/cmd_char.c
     commands/cmd_help.c
+    commands/cmd_hex.c
     commands/cmd_if.c
     commands/cmd_list.c
     commands/cmd_parms.c
+    commands/cmd_palette.c
     commands/cmd_print.c
     commands/cmd_return.c
     commands/cmd_srvs.c
     commands/cmd_test.c
+    commands/cmd_type.c
     commands/cmd_watch.c
     commands/cmd_misc.c
 
+    core/atom.c
     core/BLECore.c
     core/conn.c
     core/error.c
@@ -109,6 +115,7 @@ add_executable(StartLightBLE2W
     device/picopio.c
     device/picopwm.c
     device/psram.c
+    device/PSRAM_Tests.c
     device/ws2812.c
 
     led/palette.c
@@ -129,7 +136,6 @@ add_executable(StartLightBLE2W
     services/io_service_led.c
     services/io_service_strip.c
 
-    shell/atom.c
     shell/context.c
     shell/command.c
     shell/evaluator.c

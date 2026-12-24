@@ -6,7 +6,7 @@
 #include <pico/critical_section.h>
 
 #define PICOPIN_MIN 0
-#define PICOPIN_MAX 31
+#define PICOPIN_MAX (NUM_BANK0_GPIOS - 1)    // Depends on the chip package.
 
 #define BAD_PIN_NUMBER 0xFF
 

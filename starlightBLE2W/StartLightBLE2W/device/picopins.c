@@ -44,7 +44,7 @@ PUBLIC void PicoPin_Initialize(picopins_t* pins)
 
 PRIVATE gpio_mask_t picopin_mask(uint8_t pin)
 {
-    return (pin <= PICOPIN_MAX) ? 1 << pin : 0;
+    return (pin <= PICOPIN_MAX) ? 1ULL << pin : 0;
 }
 
 

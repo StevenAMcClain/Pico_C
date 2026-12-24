@@ -218,9 +218,13 @@ PUBLIC int nus_service_write(int slot, handle_t handle, uint16_t transaction_mod
 
         DBG(0, DEBUG_BLESERVICE, "RX slot %d (%u bytes): %.*s\n", slot, buffer_size, buffer_size, buffer);
 
-        // ble_rx() returns false if any part was dropped (core 1 not keeping up). Write
-        // Without Response can't report it, and spsc_rx_dropped() counts it, so ignore it here.
-        ble_rx(slot, (char*)buffer, buffer_size);
+        if ((buffer_size > NUS_MAX_LEN) || (buffer_size && !buffer)) { return ATT_ERROR_INVALID_ATTRIBUTE_VALUE_LENGTH; }
+
+        if (!ble_rx(slot, (const char*)buffer, buffer_size))
+        {
+            DBG(0, DEBUG_BLESERVICE, "RX queue overflow: slot=%d, len=%u\n",  slot, buffer_size);
+            return ATT_ERROR_UNLIKELY_ERROR;
+        }
 
         return ATT_ERROR_SUCCESS;
     }
@@ -230,10 +234,10 @@ PUBLIC int nus_service_write(int slot, handle_t handle, uint16_t transaction_mod
         // The CCCD is 2 bytes and can't be written in pieces.
         if (transaction_mode != ATT_TRANSACTION_MODE_NONE) { return ATT_ERROR_REQUEST_NOT_SUPPORTED; }
         if (offset != 0)                                   { return ATT_ERROR_INVALID_OFFSET; }
-        if (buffer_size < 1 || buffer_size > 2)            { return ATT_ERROR_INVALID_ATTRIBUTE_VALUE_LENGTH; }
 
-        // Little-endian; accept a 1-byte write (high byte 0) because some stacks send it.
-        uint16_t v = buffer[0] | (buffer_size >= 2 ? (uint16_t)(buffer[1] << 8) : 0);
+        if (buffer_size != 2 || !buffer)  { return ATT_ERROR_INVALID_ATTRIBUTE_VALUE_LENGTH; }      // CCCD must be exactly two bytes.
+
+        uint16_t v = little_endian_read_16(buffer, 0);        // CCCD is little-endian.
 
         // These characteristics are Notify only: indications (bit 1) and reserved bits are invalid.
         if (v & ~CCCD_NOTIFY) { return ATT_ERROR_VALUE_NOT_ALLOWED; }

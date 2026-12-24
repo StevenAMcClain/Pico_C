@@ -35,5 +35,6 @@ extern void Notifier_Post_String(int slot, uint16_t attr_handle, const char* str
 // per slot when only subscribed clients should receive it.
 extern void Notifier_Broadcast(uint16_t attr_handle, const char* buffer, uint16_t buffer_size);
 
+extern void Notifier_Activate(int slot);
 
 // End of file: notifier.h

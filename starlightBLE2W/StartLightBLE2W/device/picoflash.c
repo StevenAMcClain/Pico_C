@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <hardware/dma.h>
 #include <pico/flash.h>
 
 #include "error.h"
@@ -73,12 +74,32 @@ PUBLIC bool Flash_Sector_Is_Blank(size_t sector_number)
 }
 
 
+PRIVATE void wait_for_xip_dma(void)
+//
+// Wait for any DMA still reading from XIP space (flash or PSRAM).
+// Call only from a flash_safe_execute handler, so no new transfer can be started by an IRQ.
+{
+    for (uint chan = 0; chan < NUM_DMA_CHANNELS; ++chan)
+    {
+        while (dma_channel_is_busy(chan))
+        {
+            uintptr_t addr = dma_channel_hw_addr(chan)->read_addr;
+
+            if (addr < XIP_BASE || addr >= SRAM_BASE) { break; }    // Not reading XIP.
+
+            tight_loop_contents();
+        }
+    }
+}
+
+
 PRIVATE void flash_sector_erase_handler(void *param)
 //
 // This function will be called when it's safe to call flash_range_erase.
 {
     uintptr_t *p = (uintptr_t *)param;
     uint32_t offset = (uint32_t)p[0];
+    wait_for_xip_dma();
     flash_range_erase(offset, FLASH_SECTOR_SIZE);
 }
 
@@ -131,56 +152,44 @@ PRIVATE void flash_write_handler(void *param)
     const uint8_t *data = (const uint8_t *)p[1];
     size_t size = (size_t)p[2];
 
+    wait_for_xip_dma();
     flash_range_program(offset, data, size);
 }
 
-static inline size_t round_down_to_page(size_t size)
-{
-    return size & ~(FLASH_PAGE_SIZE - 1);   // FLASH_PAGE_SIZE = 256
-}
-
-static inline size_t page_remaining(size_t size)
-{
-    return size & (FLASH_PAGE_SIZE - 1);
-}
-
 PUBLIC int Flash_Write_Buff(size_t page_number, const uint8_t* buff, size_t buff_size_bytes)
+//
+// buff may be anywhere (SRAM, flash or PSRAM): each page is copied to SRAM before programming.
+// Stops at the first failed page.
 {
     int result = PICO_ERROR_INVALID_ARG;
     uint32_t offset = page_number_to_offset(page_number);
 
     if (buff && offset != BAD_FLASH_OFFSET)
     {
-        uint32_t end_offset = offset + buff_size_bytes;
-
-        if (end_offset <= MAX_FLASH_OFFSET)
+        if (buff_size_bytes <= MAX_FLASH_OFFSET - offset)
         {
-            size_t first_chunk  = round_down_to_page(buff_size_bytes);
+            uint8_t page[FLASH_PAGE_SIZE];      // On the stack, so in SRAM.
+            size_t done = 0;
 
-            if (first_chunk > 0)            // Write full pages
+            while (done < buff_size_bytes)
             {
-                uintptr_t params1[] = {
-                    (uintptr_t)offset,
-                    (uintptr_t)buff,
-                    (uintptr_t)first_chunk
-                };
-                result = flash_safe_execute(flash_write_handler, params1, UINT32_MAX);
-            }
+                size_t chunk = buff_size_bytes - done;
 
-            size_t second_chunk = page_remaining(buff_size_bytes);
+                if (chunk > FLASH_PAGE_SIZE) { chunk = FLASH_PAGE_SIZE; }
 
-            if (second_chunk > 0)            // Write partial page (if any)
-            {
-                uint8_t cbuff[FLASH_PAGE_SIZE];
-                memset(cbuff, 0xFF, FLASH_PAGE_SIZE);
-                memcpy(cbuff, buff + first_chunk, second_chunk);
+                memset(page, 0xFF, FLASH_PAGE_SIZE);    // Pad a partial last page.
+                memcpy(page, buff + done, chunk);
 
-                uintptr_t params2[] = {
-                    (uintptr_t)(offset + first_chunk),
-                    (uintptr_t)cbuff,
+                uintptr_t params[] = {
+                    (uintptr_t)(offset + done),
+                    (uintptr_t)page,
                     (uintptr_t)FLASH_PAGE_SIZE
                 };
-                result = flash_safe_execute(flash_write_handler, params2, UINT32_MAX);
+                result = flash_safe_execute(flash_write_handler, params, UINT32_MAX);
+
+                if (result != PICO_OK) { break; }
+
+                done += chunk;
             }
         }
         else { POST_ERROR("buff_size %u too big!", (unsigned)buff_size_bytes); }

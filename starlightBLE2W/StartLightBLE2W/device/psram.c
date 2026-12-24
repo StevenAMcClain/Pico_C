@@ -16,14 +16,16 @@
 #define BALLOC_START ((uint8_t*)0x11000000)   // Start address of PSRAM
 #define BALLOC_SIZE  (8 * 1024 * 1024)        // Size of balloc PSRAM (8 MB)
 #define BALLOC_START_UNCACHED ((uint8_t*)0x15000000)   // Start address of PSRAM (uncached)
-#elif defined(PICO_RP2040)
-#define BALLOC_START ((uint8_t*)0x00000000)   // Start address of PSRAM  (Not correct for RP2040, but used for testing!!!!!!)
-#define BALLOC_SIZE  (16 * 1024)               // Size of balloc PSRAM (16 KB)
-#define BALLOC_START_UNCACHED BALLOC_START   // Start address of PSRAM (uncached)
 #else
-#define BALLOC_START ((uint8_t*)0x00000000)   // Start address of PSRAM  (Not correct for RP2350, but used for testing!!!!!!)
-#define BALLOC_SIZE  (8 * 1024)               // Size of balloc PSRAM (8 KB)
-#define BALLOC_START_UNCACHED BALLOC_START   // Start address of PSRAM (uncached)
+// No PSRAM in this build: put the balloc heap in a static SRAM array.
+#ifdef PICO_RP2040
+#define BALLOC_SIZE  (16 * 1024)              // 16 KB
+#else
+#define BALLOC_SIZE  (8 * 1024)               // 8 KB
+#endif
+PRIVATE uint8_t Sram_Heap[BALLOC_SIZE] __attribute__((aligned(8)));
+#define BALLOC_START (Sram_Heap)
+#define BALLOC_START_UNCACHED BALLOC_START    // SRAM needs no uncached alias.
 #endif
 
 #define BALLOC_TEST 0x55AA55AA
@@ -55,6 +57,9 @@ PUBLIC balloc_h PSram_Init(void)
     {
         PSRAM_Balloc = Balloc_Init(BALLOC_START, BALLOC_SIZE);
     }
+
+    // Use default QMI register values.   No need for setup.
+
     return PSRAM_Balloc;                                    // 3. Initialize the balloc heap inside PSRAM
 }
 

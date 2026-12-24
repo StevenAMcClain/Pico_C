@@ -7,19 +7,24 @@
 #include "command.h"
 
 typedef enum 
-{   //               v -- must start at one!
-    CMD_CODE_CHECK = 1,   // Calculate config file checksum.
+{   //             v -- must start at one!
+    CMD_CODE_BIN = 1,     // Convert to binary.
+    CMD_CODE_CHAR,        // Convert to character.
+    CMD_CODE_CHECK,       // Calculate config file checksum.
     CMD_CODE_CONFIG,      // Dump out config file.
     CMD_CODE_HELP,        // Dump out a list of commands.
+    CMD_CODE_HEX,         // Convert int to hex.
     CMD_CODE_IF,          // Test expression.
     CMD_CODE_LIST,        // List the configed ports.
     CMD_CODE_LOAD,        // Load config file and if valid save to flash.
     CMD_CODE_PARMS,       // Dump parameters.
+    CMD_CODE_PAL,         // Manage color palettes.
     CMD_CODE_PIN,         // Define pin driver.
     CMD_CODE_PRINT,       // Print values.
     CMD_CODE_RETURN,      // Return result.
     CMD_CODE_SRVS,        // Setup Att services.
     CMD_CODE_TEST,        // Run a test  (expected) (expression) return True if match.
+    CMD_CODE_TYPE,        // Show the type of a value.
     CMD_CODE_WATCH,       // Set or clear watch on vars.
 
 } ALT_CMD_CODE;

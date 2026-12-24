@@ -7,6 +7,7 @@
 #include <hardware/sync.h>
 #include <pico/time.h>
 
+#include <assert.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -15,13 +16,14 @@
 #define BUF_SIZE  256
 
 #define DATA_WAIT_MS    50      // Input is dropped (and counted) if core 1 doesn't free a buffer in time.
-#define CONTROL_WAIT_MS 1000    // OPEN/CLOSE must not be lost, so wait much longer.
+#define CONTROL_WAIT_MS 10      // Lifecycle events have reserved buffers; never stall BTstack for 1 s.
+#define CONTROL_RESERVE  2      // Keep two pool buffers unavailable to DATA traffic.
 
 PRIVATE char     buf_pool[BUF_COUNT][BUF_SIZE];
 PRIVATE uint16_t buf_len [BUF_COUNT];
 PRIVATE uint8_t  buf_type[BUF_COUNT];
 PRIVATE uint8_t  buf_slot[BUF_COUNT];
-PRIVATE uint8_t  buf_gen [BUF_COUNT];
+PRIVATE uint32_t buf_gen [BUF_COUNT];
 
 typedef struct
 {
@@ -35,8 +37,8 @@ typedef struct
 PRIVATE spsc_t free_list;      // Buffer indices. Producer: core1 (release). Consumer: core0 (allocate).
 PRIVATE spsc_t queue;          // Filled buffers.  Producer: core0.          Consumer: core1.
 
-PRIVATE volatile uint32_t rx_dropped = 0;       // Written by core 0 only.
-
+PRIVATE volatile uint32_t rx_data_dropped = 0;
+PRIVATE volatile uint32_t rx_control_failed = 0;
 
 PRIVATE void init_free_list(void)
 {
@@ -53,16 +55,39 @@ PRIVATE void init_free_list(void)
 }
 
 
-PRIVATE inline bool free_pop(uint8_t* idx)
+PRIVATE inline bool free_pop(uint8_t* idx, bool control)
 {
-    if (free_list.tail == free_list.head) { return false; }
+    uint32_t head = free_list.head;
+    uint32_t tail = free_list.tail;
 
-    *idx = free_list.items[free_list.tail];
+    uint32_t available = (head - tail) & (BUF_COUNT - 1);
+
+    // Keep two buffers available for OPEN/CLOSE events.
+    if (available == 0) { return false; }
+
+    if (!control && available <= CONTROL_RESERVE)
+    {
+        return false;
+    }
+
+    *idx = free_list.items[tail];
+
     __dmb();
-    free_list.tail = (free_list.tail + 1) & (BUF_COUNT - 1);
+    free_list.tail = (tail + 1u) & (BUF_COUNT - 1u);
 
     return true;
 }
+
+// PRIVATE inline bool free_pop(uint8_t* idx)
+// {
+//     if (free_list.tail == free_list.head) { return false; }
+
+//     *idx = free_list.items[free_list.tail];
+//     __dmb();
+//     free_list.tail = (free_list.tail + 1) & (BUF_COUNT - 1);
+
+//     return true;
+// }
 
 
 PRIVATE inline bool free_push(uint8_t idx)
@@ -118,14 +143,23 @@ PRIVATE bool spsc_pop(spsc_t* q, uint8_t* idx)
 // Core 0 only. Copies one message into a pooled buffer and queues it for core 1.
 PRIVATE bool post(spsc_type_t type, int slot, const char* data, size_t len, uint32_t wait_ms)
 {
-    if (slot < 0 || slot >= MAX_CONNECTIONS || len > BUF_SIZE) { return false; }
+    if (slot < 0 || slot >= MAX_CONNECTIONS || len > BUF_SIZE) return false;
+    if (len && !data) return false;
+    if (type != SPSC_OPEN && type != SPSC_DATA && type != SPSC_CLOSE) return false;
+    if (type != SPSC_DATA && len != 0) return false;
 
+    bool control = (type == SPSC_OPEN || type == SPSC_CLOSE);
     absolute_time_t deadline = make_timeout_time_ms(wait_ms);
     uint8_t idx;
 
-    while (!free_pop(&idx))
+    while (!free_pop(&idx, control))
     {
-        if (best_effort_wfe_or_timeout(deadline)) { ++rx_dropped; return false; }
+        if (best_effort_wfe_or_timeout(deadline))
+        {
+            if (type == SPSC_DATA) { ++rx_data_dropped;   }
+            else                   { ++rx_control_failed; }
+            return false;
+        }
     }
 
     if (len) { memcpy(buf_pool[idx], data, len); }
@@ -135,8 +169,14 @@ PRIVATE bool post(spsc_type_t type, int slot, const char* data, size_t len, uint
     buf_slot[idx] = (uint8_t)slot;
     buf_gen [idx] = Conn_Gen(slot);         // Stamped here, on the producing side.
 
-    // Cannot fail: there are as many buffers as queue positions, and we hold one.
-    while (!spsc_push(&queue, idx)) { tight_loop_contents(); }
+    bool pushed = spsc_push(&queue, idx);
+
+    if (!pushed)
+    {
+        // This violates the queue's ownership invariant.
+        // Do not continue as if the message was accepted.
+        panic("SPSC queue invariant violated");
+    }
 
     __sev();
 
@@ -151,31 +191,38 @@ PRIVATE bool post(spsc_type_t type, int slot, const char* data, size_t len, uint
 // Client data. Splits writes larger than a buffer. Returns false if any part was dropped.
 PUBLIC bool ble_rx(int slot, const char* data, size_t len)
 {
-    bool ok = true;
+    if (slot < 0 || slot >= MAX_CONNECTIONS) return false;
+    if ((len > BUF_SIZE) || (len && !data)) { return false; }
+    if (len == 0) return true;
 
-    for (size_t offset = 0; offset < len; )
-    {
-        size_t chunk = len - offset;
-        if (chunk > BUF_SIZE) { chunk = BUF_SIZE; }
+    return post(SPSC_DATA, slot, data, len, DATA_WAIT_MS);
+    // bool ok = true;
 
-        if (!post(SPSC_DATA, slot, data + offset, chunk, DATA_WAIT_MS)) { ok = false; }
+    // for (size_t offset = 0; offset < len; )
+    // {
+    //     size_t chunk = len - offset;
+    //     if (chunk > BUF_SIZE) { chunk = BUF_SIZE; }
 
-        offset += chunk;
-    }
+    //     if (!post(SPSC_DATA, slot, data + offset, chunk, DATA_WAIT_MS)) { ok = false; }
 
-    return ok;
+    //     offset += chunk;
+    // }
+
+    // return ok;
 }
 
 
 // Session lifecycle: SPSC_OPEN on connect, SPSC_CLOSE on disconnect. They travel through
-// the same queue as the data, so core 1 sees them in order: no DATA after a CLOSE.
+// the same queue as the data, so core 1 sees them in order. DATA cannot consume the final
+// CONTROL_RESERVE free buffers, preserving capacity for lifecycle events. A very short
+// bounded wait remains if both reserved buffers are already occupied.
 PUBLIC bool ble_session_event(spsc_type_t type, int slot)
 {
     return post(type, slot, NULL, 0, CONTROL_WAIT_MS);
 }
 
 
-PUBLIC uint32_t spsc_rx_dropped(void) { return rx_dropped; }
+PUBLIC uint32_t spsc_rx_dropped(void) { return rx_data_dropped; }
 
 
 // -----------------------------------------------------------------------------
@@ -185,15 +232,15 @@ PUBLIC uint32_t spsc_rx_dropped(void) { return rx_dropped; }
 // Handles at most one message per call.
 PUBLIC bool consume(packet_processor_t processor)
 {
-    uint8_t idx;
+    if (!processor) return false;
 
-    if (spsc_pop(&queue, &idx))
-    {
-        processor((spsc_type_t)buf_type[idx], buf_slot[idx], buf_gen[idx], buf_pool[idx], buf_len[idx]);
-        release_buffer(idx);
-        return true;
-    }
-    return false;
+    uint8_t idx;
+    if (!spsc_pop(&queue, &idx)) return false;
+
+    processor((spsc_type_t)buf_type[idx], buf_slot[idx], buf_gen[idx],
+              buf_pool[idx], buf_len[idx]);
+    release_buffer(idx);
+    return true;
 }
 
 
@@ -206,4 +253,3 @@ PUBLIC void spsc_queue_init(void)
 
 
 // End of file: spsc_queue.c
-

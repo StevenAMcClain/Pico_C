@@ -7,6 +7,7 @@
 #include "common.h"                 // Project-wide types and macros (PUBLIC, PRIVATE, DBG, ...).
 #include "BLECore.h"                // Public interface: BLECore_main(), connection_handle.
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -16,11 +17,14 @@
 
 #include <ble/att_db_util.h>        // Build the GATT database at runtime.
 
-#include <pico/btstack_hci_transport_cyw43.h>   // HCI transport over the CYW43 chip.
+//#include <pico/btstack_hci_transport_cyw43.h>   // HCI transport over the CYW43 chip.
 #include <pico/btstack_run_loop_async_context.h> // BTstack run loop on the Pico async context.
+#include <pico/critical_section.h>      // Guards the pending rename.
+#include <pico/flash.h>                 // flash_safe_execute_core_init().
 #include <pico/cyw43_arch.h>        // CYW43 radio init (cyw43_arch_init, etc.).
 #include <pico/multicore.h>         // multicore_launch_core1() for the shell.
 
+#include "app_spinlocks.h"
 #include "ABLE_service.h"           // Application-specific GATT service.
 #include "conn.h"
 //#include "config.h"                 // Persistent configuration.
@@ -33,7 +37,11 @@
 #include "variables.h"              // Shared runtime variables.
 #include "watcher.h"                // Watcher_Post event log.
 
+
+#include <hardware/sync/spin_lock.h>
+
 _Static_assert(MAX_CONNECTIONS <= MAX_NR_HCI_CONNECTIONS, "raise MAX_NR_HCI_CONNECTIONS in btstack_config.h");
+
 
 PRIVATE uint32_t connection_failures = 0;
 
@@ -53,6 +61,59 @@ PRIVATE char Node_Name[MAX_NODE_NAME_SIZE + 1];
 PRIVATE uint8_t scan_resp_data[MAX_SCAN_RESP_DATA_SIZE];
 PRIVATE uint8_t scan_resp_len = 0;
 
+PRIVATE bool pending_close[MAX_CONNECTIONS];
+PRIVATE bool pending_open_failed[MAX_CONNECTIONS];
+
+
+// -----------------------------------------------------------------------------
+// #include <hardware/sync.h>
+
+
+// PUBLIC void Dump_Spins(const char* msg)
+// {
+//     int lock_num = spin_lock_claim_unused(false);
+
+//     if (lock_num >= 0)
+//     {
+//         spin_lock_unclaim((uint)lock_num);
+//     }
+
+//     if (lock_num < 0)
+//     {
+//         printf("%s: No free spinlocks!\n", msg);
+//     }
+//     else
+//     {
+//         printf("%s: Available spinlock: %d\n", msg, lock_num);
+//     }
+// }
+
+
+// PUBLIC void Dump_Spinlock_Claims(const char* msg)
+// {
+//     printf("\n%s\n", msg);
+
+//     int claimed = 0;
+//     int free_count = 0;
+
+//     for (uint i = 0; i < NUM_SPIN_LOCKS; ++i)
+//     {
+//         if (spin_lock_is_claimed(i))
+//         {
+//             printf("Spinlock %2u: CLAIMED\n", i);
+//             claimed++;
+//         }
+//         else
+//         {
+//             printf("Spinlock %2u: FREE\n", i);
+//             free_count++;
+//         }
+//     }
+
+//     printf("Claimed: %d, Free: %d\n", claimed, free_count);
+// }
+
+
 // -----------------------------------------------------------------------------
 // Advertising data
 // -----------------------------------------------------------------------------
@@ -69,43 +130,107 @@ PRIVATE const uint8_t adv_data[] = {
 #define ADV_MANUFACTURER_SPECIFIC_DATA 0xFF
 
 
-// Must run in the btstack context (core0), after hci_init().
-//
-PUBLIC void BLE_Set_Node_Name(const char* name)
+// Core 1 must not execute the shell until core 0
+// has installed its multicore lockout victim handler.
+PRIVATE atomic_bool core0_lockout_ready = ATOMIC_VAR_INIT(false);
+
+// Core 1 startup wrapper.
+PRIVATE void core1_entry(void)
+{
+    // Wait until core 0's lockout handler is installed.
+    while (!atomic_load_explicit(&core0_lockout_ready, memory_order_acquire))
+    {
+        tight_loop_contents();
+    }
+
+    // Let core 0 pause this core while it writes flash (bond storage).
+    flash_safe_execute_core_init();
+
+    // Safe to execute operations requiring core 0 lockout.
+    Shell_Core();
+}
+
+
+// Rename requests made while running are handed to the BTstack thread.
+PRIVATE critical_section_t rename_lock;
+PRIVATE btstack_context_callback_registration_t rename_reg;
+PRIVATE char pending_name[MAX_NODE_NAME_SIZE + 1];    // Protected by rename_lock.
+PRIVATE bool rename_queued = false;                   // Protected by rename_lock.
+
+
+// BTstack thread only (or before the run loop starts).
+PRIVATE void apply_node_name(const char* name)
 {
     _Static_assert(MAX_SCAN_RESP_DATA_SIZE >= MAX_NODE_NAME_SIZE + 8, "scan_resp_data too small for node name");
 
-    if (name && *name)
-    {
-        uint8_t* p = scan_resp_data;
-        size_t len = strlen(name);
+    uint8_t* p = scan_resp_data;
+    size_t len = strlen(name);
 
-        if (len > MAX_NODE_NAME_SIZE) { len = MAX_NODE_NAME_SIZE; }
+    if (len > MAX_NODE_NAME_SIZE) { len = MAX_NODE_NAME_SIZE; }
 
-        memset(scan_resp_data, 0, sizeof(scan_resp_data));    // No stale bytes from a previous (longer) name.
+    memset(scan_resp_data, 0, sizeof(scan_resp_data));    // No stale bytes from a previous (longer) name.
 
-        *p++ = (uint8_t)(len + 1);
-        *p++ = ADV_COMPLETE_LOCAL_NAME;
+    *p++ = (uint8_t)(len + 1);
+    *p++ = ADV_COMPLETE_LOCAL_NAME;
 
-        memcpy(p, name, len);
-        memcpy(Node_Name, name, len);
-        Node_Name[len] = '\0';
+    memcpy(p, name, len);
+    memcpy(Node_Name, name, len);
+    Node_Name[len] = '\0';
 
-        p += len;
+    p += len;
 
-        *p++ = 5;
-        *p++ = ADV_MANUFACTURER_SPECIFIC_DATA;
-        *p++ = 0xFF;   *p++ = 0xFF;
-        *p++ = 0x12;   *p++ = 0x34;
+    *p++ = 5;
+    *p++ = ADV_MANUFACTURER_SPECIFIC_DATA;
+    *p++ = 0xFF;   *p++ = 0xFF;
+    *p++ = 0x12;   *p++ = 0x34;
 
-        scan_resp_len = (uint8_t)(p - scan_resp_data);
-
-        if (ble_running)     // Rename while running.
-        { 
-            gap_scan_response_set_data(scan_resp_len, scan_resp_data); 
-        }
-    }
+    scan_resp_len = (uint8_t)(p - scan_resp_data);
 }
+
+
+PRIVATE void rename_handler(void* context)
+{
+    UNUSED(context);
+
+    char name[sizeof(pending_name)];
+
+    critical_section_enter_blocking(&rename_lock);
+    memcpy(name, pending_name, sizeof(name));
+    rename_queued = false;
+    critical_section_exit(&rename_lock);
+
+    apply_node_name(name);
+    gap_scan_response_set_data(scan_resp_len, scan_resp_data);
+}
+
+
+// Callable from either core once the run loop is starting.
+PUBLIC void BLE_Set_Node_Name(const char* name)
+{
+    if (!name || !*name) { return; }
+
+    if (!ble_running)
+    {
+        apply_node_name(name);
+        return;
+    }
+
+    bool schedule = false;
+
+    critical_section_enter_blocking(&rename_lock);
+
+    strncpy(pending_name, name, sizeof(pending_name) - 1);
+    pending_name[sizeof(pending_name) - 1] = '\0';
+
+    if (!rename_queued) { rename_queued = true; schedule = true; }
+
+    critical_section_exit(&rename_lock);
+
+    if (schedule) { btstack_run_loop_execute_on_main_thread(&rename_reg); }
+}
+
+#define CLOSE_RETRY_MS 10
+PRIVATE btstack_timer_source_t close_retry_timer;
 
 
 PRIVATE void led_connected(bool on)
@@ -139,6 +264,40 @@ PRIVATE void connections_changed(void)
         MAX_CONNECTIONS);
 
     gap_advertisements_enable(state);
+}
+
+
+PRIVATE void process_pending_closes(void)
+{
+    for (int slot = 0; slot < MAX_CONNECTIONS; ++slot)
+    {
+        if (!pending_close[slot])
+        {
+            continue;
+        }
+
+        if (!ble_session_event(SPSC_CLOSE, slot))
+        {
+            continue;
+        }
+
+        pending_close[slot] = false;
+
+        Conn_Free(slot);
+        connections_changed();
+
+        DBG(0, DEBUG_BLUETOOTH,
+            "Deferred CLOSE delivered: slot=%d\n",
+            slot);
+    }
+}
+
+PRIVATE void close_retry_handler(btstack_timer_source_t* timer)
+{
+    process_pending_closes();
+
+    btstack_run_loop_set_timer(timer, CLOSE_RETRY_MS);
+    btstack_run_loop_add_timer(timer);
 }
 
 
@@ -240,47 +399,97 @@ PRIVATE void on_connected(hci_con_handle_t handle)
 
     if (slot == CONN_NONE)
     {
-        DBG(0, DEBUG_BLUETOOTH, "[HCI] No free slot, dropping handle=0x%04x\n", handle);
+        DBG(0, DEBUG_BLUETOOTH,
+            "[HCI] No free slot, dropping handle=0x%04x\n",
+            handle);
+
         gap_disconnect(handle);
         return;
     }
 
+    pending_close[slot] = false;
+    pending_open_failed[slot] = false;
+
+    // Reset notifier and CCCD state for the new connection.
+    // Notification admission remains disabled.
     Notifier_Reset(slot);
     nus_service_reset(slot);
 
+    // OPEN must be queued before shell input is accepted.
     if (!ble_session_event(SPSC_OPEN, slot))
     {
-        DBG(0, DEBUG_BLUETOOTH, "[HCI] OPEN not delivered, dropping slot=%d handle=0x%04x\n", slot, handle);
-        Conn_Free(slot);
+        pending_open_failed[slot] = true;
+
+        DBG(0, DEBUG_BLUETOOTH,
+            "[HCI] OPEN failed, disconnecting "
+            "slot=%d handle=0x%04x\n",
+            slot, handle);
+
+        // Keep the slot allocated until HCI reports disconnection.
         gap_disconnect(handle);
+
+        connections_changed();
         return;
     }
 
+    // OPEN successfully queued. Enable notification admission.
+    Notifier_Activate(slot);
+
     connections_changed();
 
-    DBG(0, DEBUG_BLUETOOTH, "[HCI] Connected, slot=%d handle=0x%04x (%d/%d)\n", slot, handle, Conn_Count(), MAX_CONNECTIONS);
+    DBG(0, DEBUG_BLUETOOTH,
+        "[HCI] Connected, slot=%d handle=0x%04x (%d/%d)\n",
+        slot, handle, Conn_Count(), MAX_CONNECTIONS);
 }
 
 
-void on_disconnect(uint8_t *packet)
+PRIVATE void on_disconnect(uint8_t* packet)
 {
     hci_con_handle_t handle =
         hci_event_disconnection_complete_get_connection_handle(packet);
 
     int slot = Conn_Find(handle);
 
-    if (slot >= 0)
+    if (slot == CONN_NONE)
     {
-        ble_session_event(SPSC_CLOSE, slot);
+        return;
+    }
 
-        Notifier_Reset(slot);
-        nus_service_reset(slot);
+    // Stop notifications and clear subscription state.
+    Notifier_Reset(slot);
+    nus_service_reset(slot);
+
+    // OPEN never reached core 1.
+    // Therefore, do not enqueue a corresponding CLOSE.
+    if (pending_open_failed[slot])
+    {
+        pending_open_failed[slot] = false;
+        pending_close[slot] = false;
 
         Conn_Free(slot);
         connections_changed();
 
         DBG(0, DEBUG_BLUETOOTH,
-            "[HCI] Disconnected slot=%d handle=0x%04x\n",
+            "[HCI] Failed OPEN cleaned up: slot=%d\n",
+            slot);
+
+        return;
+    }
+
+    // Normal session: CLOSE must be delivered to core 1.
+    if (ble_session_event(SPSC_CLOSE, slot))
+    {
+        Conn_Free(slot);
+        connections_changed();
+    }
+    else
+    {
+        // Keep the slot reserved until CLOSE can be queued.
+        Conn_Retire(slot);
+        pending_close[slot] = true;
+
+        DBG(0, DEBUG_BLUETOOTH,
+            "CLOSE deferred: slot=%d handle=0x%04x\n",
             slot, handle);
     }
 }
@@ -420,6 +629,8 @@ PRIVATE uint16_t read_callback(hci_con_handle_t con_handle, handle_t attr_handle
         return 0;
     }
 
+    if (pending_open_failed[slot]) { return 0; }
+    
     if (nus_service_handle_match(attr_handle))
     {
         bytes_read = nus_service_read(slot, attr_handle, offset, buffer, buffer_size);
@@ -449,6 +660,8 @@ PRIVATE int write_callback(hci_con_handle_t con_handle, handle_t attr_handle, ui
         DBG(0, DEBUG_BLUETOOTH, "write on unknown con=0x%04x\n", con_handle);
         return ATT_ERROR_UNLIKELY_ERROR;
     }
+
+    if (pending_open_failed[slot]) { return ATT_ERROR_UNLIKELY_ERROR; }
 
     int result = 0;
 
@@ -505,8 +718,10 @@ PUBLIC void BLECore_main(void)
     
     DBG(0, DEBUG_BLUETOOTH, "Starting.\n");
 
-    Conn_Init();
+    memset(pending_close, 0, sizeof(pending_close));
+    memset(pending_open_failed, 0, sizeof(pending_open_failed));
 
+    Conn_Init();
     Notifier_Initialize();
 
 //    cyw43_hal_set_printf(silent_printf);   // suppress CYW43 internal prints
@@ -520,16 +735,15 @@ PUBLIC void BLECore_main(void)
     cyw43_arch_disable_sta_mode();      // Stop Wi-Fi Station mode completely.
     cyw43_arch_disable_ap_mode();       // Turn off Wi-Fi Access Point mode completely.
  
-    btstack_memory_init();
-
-    hci_init(hci_transport_cyw43_instance(), NULL);
+    // cyw43_arch_init() has already set up BTstack memory, the run loop, HCI
+    // and flash-backed TLV storage.
 
     l2cap_init();
 
     sm_init();
 
     sm_set_io_capabilities(IO_CAPABILITY_NO_INPUT_NO_OUTPUT);    // My device has no display and no input. I cannot show a passkey, I cannot enter a passkey, and I cannot confirm anything.
-    sm_set_authentication_requirements(SM_AUTHREQ_BONDING);      // I want devices to bond after pairing.  (Bonds are RAM-only until a TLV/flash bank is configured.)
+    sm_set_authentication_requirements(SM_AUTHREQ_BONDING);      // I want devices to bond after pairing.  (Bonds persist in flash via the SDK TLV bank.)
 
     led_startup_blink(false);
 
@@ -546,12 +760,6 @@ PUBLIC void BLECore_main(void)
     di_service_initialize();
     nus_service_initialize();
     IO_Service_Initialize();
-
-    static char error_buffer[ERROR_BUFFER_SIZE];
-    static char watcher_buffer[WATCHER_BUFFER_SIZE];
-
-    Error_Set_Buffer(error_buffer, sizeof(error_buffer));
-    Watcher_Set_Buffer(watcher_buffer, sizeof(watcher_buffer));
 
 //    if (!Load_Config()) { DBG(0, DEBUG_BLUETOOTH, "Can't load CONFIG!\n"); }     // ----------------------------------------- Needs to be updated to new environment.
 
@@ -571,17 +779,40 @@ PUBLIC void BLECore_main(void)
     Debug_Mask = DEBUG_MASK_RUNNING;
     Debug_Level = DEBUG_LEVEL_RUNNING;
 
+    btstack_run_loop_set_timer_handler(&close_retry_timer, close_retry_handler);
+    btstack_run_loop_set_timer(&close_retry_timer, CLOSE_RETRY_MS);
+    btstack_run_loop_add_timer(&close_retry_timer);
+
+    spin_lock_claim(APP_SPINLOCK_BLE_RENAME);
+    critical_section_init_with_lock_num(&rename_lock, APP_SPINLOCK_BLE_RENAME);
+    rename_reg.callback = rename_handler;
+
     ble_running = true;
 
-    // Everything the Shell touches is now initialized, so it is safe to start it.
-    multicore_launch_core1(Shell_Core);
+    // Core 1 starts in a waiting state.
+    atomic_store_explicit(&core0_lockout_ready, false, memory_order_relaxed);
 
-    // Core 0 must be able to be paused by core 1 (e.g. for flash writes). Do this AFTER the
-    // launch: the victim IRQ handler discards FIFO words it doesn't recognize, and the launch
-    // handshake needs core 1's replies.
+    multicore_launch_core1(core1_entry);
+
+    // Install core 0's multicore lockout victim handler.
+    // This must happen AFTER multicore_launch_core1().
     multicore_lockout_victim_init();
 
+    // Publish readiness to core 1.
+    atomic_store_explicit(&core0_lockout_ready, true, memory_order_release);
+    
+    // Core 0 enters the BTstack event loop.
     btstack_run_loop_execute();
+
+    // // Everything the Shell touches is now initialized, so it is safe to start it.
+    // multicore_launch_core1(Shell_Core);
+
+    // // Core 0 must be able to be paused by core 1 (e.g. for flash writes). Do this AFTER the
+    // // launch: the victim IRQ handler discards FIFO words it doesn't recognize, and the launch
+    // // handshake needs core 1's replies.
+    // multicore_lockout_victim_init();
+
+    // btstack_run_loop_execute();
 }
 
 //--------------------------------------------------
@@ -656,6 +887,3 @@ PUBLIC void list_all_uuids(void)
 //     btstack_run_loop_set_timer(ts, MY_TASK_PERIOD_MS);
 //     btstack_run_loop_add_timer(ts);
 // }
-
-
-

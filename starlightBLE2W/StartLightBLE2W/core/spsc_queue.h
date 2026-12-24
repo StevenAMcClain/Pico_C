@@ -34,7 +34,7 @@ typedef enum
 // Called by consume() for each message. 'gen' is the slot's generation when the
 // message was queued: the consumer ignores DATA whose gen differs from its OPEN's.
 // 'data' is valid only during the call. It is NULL-free but not NUL-terminated.
-typedef void (*packet_processor_t)(spsc_type_t type, int slot, uint8_t gen, const char* data, uint16_t len);
+typedef void (*packet_processor_t)(spsc_type_t type, int slot, uint32_t gen, const char* data, uint16_t len);
 
 
 extern void spsc_queue_init(void);

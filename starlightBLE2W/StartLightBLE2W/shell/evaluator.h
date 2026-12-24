@@ -8,10 +8,6 @@
 #include "parser.h"
 
 //--------------------------------------------------------------------------------
-extern atom_t* Atom_New(context_t* context);
-extern bool    Atom_Copy(context_t* context, atom_t* dst, const atom_t* src, bool persistent);
-
-//--------------------------------------------------------------------------------
 extern const atom_t *Eval_Expression(context_t* context, const atom_t* atom);
 extern const atom_t *Eval_Expr_List (context_t* context, const atom_t* list);
 

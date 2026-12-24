@@ -30,12 +30,12 @@ PRIVATE void setup_service(context_t* context, keyword_t* key)   //,    ** msgp,
 
 PRIVATE keyword_t keyword_list[] = 
 { 
-    {"IN",    IOTYPE_INPUT,  setup_service, "GPIO Input pin.", 1, 1},
-    {"OUT",   IOTYPE_OUTPUT, setup_service, "GPIO Output pin.", 1, 1},
-    {"PWM",   IOTYPE_PWM,    setup_service, "PIN with PWM on it.", 1, 1},
-    {"OBUS",  IOTYPE_OUTBUS, setup_service, "Output buss.", 1, MAX_PINS},
-    {"LED",   IOTYPE_LED,    setup_service, "LED with up to four PWMS.", 4, 4},
-    {"STRIP", IOTYPE_STRIP,  setup_service, "Strip of LEDS", 2, 3},
+    {"IN",    IOTYPE_INPUT,  1,        1, 0, setup_service, "GPIO Input pin."},
+    {"OUT",   IOTYPE_OUTPUT, 1,        1, 0, setup_service, "GPIO Output pin."},
+    {"PWM",   IOTYPE_PWM,    1,        1, 0, setup_service, "PIN with PWM on it."},
+    {"OBUS",  IOTYPE_OUTBUS, 1, MAX_PINS, 0, setup_service, "Output buss."},
+    {"LED",   IOTYPE_LED,    4,        4, 0, setup_service, "LED with up to four PWMS."},
+    {"STRIP", IOTYPE_STRIP,  2,        3, 0, setup_service, "Strip of LEDS"},
 };
 
 PRIVATE const keyword_array_t list_keywords = { ARRAY_SIZE(keyword_list), keyword_list };
@@ -105,7 +105,7 @@ PUBLIC const atom_t* do_srvs_command(context_t* context, const command_t* match,
                     uint32_t pin = val;
 
                     if (pin_is_ok(pin)) { pins[pin_count++] = pin; }
-                    else { return POST_ERROR("Invalid pin number %d!", pin); }
+                    else { return POST_ERROR("Invalid pin number %lu!", pin); }
                 }
                 else { return POST_ERROR("Expecting a pin number!"); }
             }

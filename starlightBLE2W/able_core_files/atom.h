@@ -3,6 +3,7 @@
 #ifndef ATOM_H
 #define ATOM_H
 
+#include <float.h>
 #include <math.h>
 #include "common.h"
 
@@ -20,7 +21,12 @@ typedef uint32_t INT_TYPE;
 
 #define USE_EPSILON_FLOAT_COMPARE
 #ifdef USE_EPSILON_FLOAT_COMPARE
-#define FLOAT_COMPARE(a,b) (fabs((a) - (b)) < 0.000001)
+// Relative tolerance, with a small absolute floor for values near zero.
+static inline bool float_nearly_equal(float a, float b)
+{
+    return fabsf(a - b) <= fmaxf(1e-9f, 4.0f * FLT_EPSILON * fmaxf(fabsf(a), fabsf(b)));
+}
+#define FLOAT_COMPARE(a,b) float_nearly_equal((a), (b))
 #else
 #define FLOAT_COMPARE(a,b) ((a) == (b))
 #endif
@@ -45,6 +51,11 @@ typedef enum
     ATOM_TYPE_COMMAND,      // 14 - A pointer to a Command.
     ATOM_TYPE_EXPRESSION,   // 15 - A pointer to an Expression.
     ATOM_TYPE_ATT_VALUE,    // 16 - A pointer to a GATT attribute.
+
+    ATOM_TYPE_SYMBOL,       // 17 - A pointer to a symbol.
+    ATOM_TYPE_KEYWORD,      // 18 - A pointer to a keyword.
+
+    ATOM_TYPE_MAX           // 19 - Always must be last.
 
 } atom_type_t;
 
@@ -79,6 +90,8 @@ typedef struct atom_call
     struct command*    cmd;     // must stay first, so it aliases data.cmd / data.ptr
     struct atom*      args;     // head of the argument chain (NULL if none)
 
+   const struct keyword* keyword;    // NULL if not a keyword record.
+
 } atom_call_t;
 
 
@@ -108,7 +121,8 @@ typedef struct atom
         const void*    cptr;        // ATOM_TYPE_(*) Constant
         volatile void* vptr;        // ATOM_TYPE_(*) Volatile
         ptrdiff_t      rptr;        // ATOM_TYPE_RSTRING
-        
+        const char*  symbol;        // ATOM_TYPE_SYMBOL
+       
         struct command* cmd;        // ATOM_TYPE_COMMAND
         struct variable* var;       // ATOM_TYPE_VARIABLE
 
@@ -124,6 +138,16 @@ typedef struct atom
 
 
 #define ATOM_VAL(a, t, v) (((a)->flags & ATOM_FLAG_IS_POINTER) ? *((volatile t*)(a)->data.ptr) : (a)->data.v)
+
+static inline bool Atom_Bool_Value(const atom_t* atom)
+{
+    if (atom->flags & ATOM_FLAG_IS_POINTER)
+    {
+        return *(volatile const bool*)atom->data.ptr;
+    }
+
+    return atom->data.i != 0;
+}
 
 extern void Atom_Zap(atom_t* atom);
 

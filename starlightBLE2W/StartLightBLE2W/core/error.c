@@ -56,15 +56,43 @@ PRIVATE void error_dump(msglog_t* l, const char* header)
 
     out_flush(&out);
 
-    if (l->dropped || l->truncated)
+    uint32_t dropped = 0;
+    uint32_t truncated = 0;
+
+    MsgLog_Take_Counters(l, &dropped, &truncated);
+
+    if (dropped || truncated)
     {
         printf("*** Error log: %lu dropped, %lu truncated\n",
-               (unsigned long)l->dropped, (unsigned long)l->truncated);
-        l->dropped = 0;
-        l->truncated = 0;
+            (unsigned long)dropped,
+            (unsigned long)truncated);
     }
+
+    // if (l->dropped || l->truncated)
+    // {
+    //     printf("*** Error log: %lu dropped, %lu truncated\n",
+    //            (unsigned long)l->dropped, (unsigned long)l->truncated);
+    //     l->dropped = 0;
+    //     l->truncated = 0;
+    // }
 }
 
+PUBLIC void Error_Report_Stats(void)
+{
+    uint32_t dropped = 0;
+    uint32_t truncated = 0;
+
+    MsgLog_Take_Counters(&error_log,
+                         &dropped,
+                         &truncated);
+
+    if (dropped || truncated)
+    {
+        printf("[error log] dropped=%lu truncated=%lu\n",
+               (unsigned long)dropped,
+               (unsigned long)truncated);
+    }
+}
 
 PUBLIC void Error_Clear(void)                              { MsgLog_Clear(&error_log); }
 PUBLIC void Error_Set_Buffer(char* buff, size_t buff_size) { MsgLog_Set_Buffer(&error_log, buff, buff_size); }
@@ -95,6 +123,12 @@ PUBLIC void* Error_Post(const char* fmt, ...)
     MsgLog_Add(&error_log, msg, (size_t)n >= sizeof(msg));
 
     return NULL;
+}
+
+
+PUBLIC void Error_Init(void)
+{
+    MsgLog_Init(&error_log);
 }
 
 

@@ -73,12 +73,13 @@ PRIVATE const atom_t* do_Dump_Variables(context_t* context, char** msgp, size_t*
 ///list_all_uuids
 ///Heap_Dump
 
+
 PRIVATE keyword_t keyword_list[] = 
 { 
-    {"CMDS", LIST_OPTION_CMDS,  do_Dump_Commands, "List of commands.", 0, 0},
-    {"ATTR", LIST_OPTION_SRVS, do_Dump_Srvs_List, "List Attr Servers.", 0, 0},
-    {"STAT", LIST_OPTION_STATS, do_Dump_Stats, "List heap statistics.", 0, 0},
-    {"VARS", LIST_OPTION_VARS, do_Dump_Variables, "list of variables", 0, 0},
+    {"CMDS", LIST_OPTION_CMDS,  0, 1, 0, do_Dump_Commands, "List of commands."},
+    {"ATTR", LIST_OPTION_SRVS,  0, 1, 0, do_Dump_Srvs_List, "List Attr Servers."},
+    {"STAT", LIST_OPTION_STATS, 0, 1, 0, do_Dump_Stats, "List heap statistics."},
+    {"VARS", LIST_OPTION_VARS,  0, 1, 0, do_Dump_Variables, "list of variables"},
 };
 
 PRIVATE const keyword_array_t list_keywords = { ARRAY_SIZE(keyword_list), keyword_list };

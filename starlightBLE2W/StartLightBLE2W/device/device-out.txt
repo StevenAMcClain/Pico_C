@@ -1,0 +1,1475 @@
+Combined source listing for: W:\Dropbox\Pico_C\starlightBLE2W\StartLightBLE2W\device
+================================================================================
+
+
+================================================================================
+FILE: debug_pin.c
+================================================================================
+
+// File: debug_pin.h.c
+
+#include "common.h"
+#include "debug_pin.h"
+
+#include <stdio.h>
+
+#include <pico/stdlib.h>
+
+#include "error.h"
+#include "picopins.h"
+
+
+PRIVATE uint8_t debug_port_pin = BAD_PIN_NUMBER;
+
+
+PUBLIC void Debug_Pin_Initialize(uint8_t pin)
+{
+    if (PicoPin_Reserve(&Pico_Pins, pin))
+    {
+        debug_port_pin = pin;
+        gpio_init(pin);
+        gpio_set_dir(pin, GPIO_OUT);    // input on GPIO PORT_PIN
+    }
+    else { POST_ERROR("Can't reserve pin %d.\n", pin); }
+}
+
+
+PUBLIC void Debug_Pin_Set(bool state)
+{
+    if (debug_port_pin != BAD_PIN_NUMBER)
+    {
+        gpio_put(debug_port_pin, state);
+    }
+}
+
+
+// End of file: debug_pin.c
+
+
+
+================================================================================
+FILE: debug_pin.h
+================================================================================
+
+// File: debug_pin.h
+
+#ifndef DEBUG_PIN_H
+#define DEBUG_PIN_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+extern void Debug_Pin_Initialize(uint8_t pin);
+
+extern void Debug_Pin_Set(bool state);
+
+#endif // DEBUG_PIN_H
+
+
+// End of file: debug_pin.h
+
+
+
+================================================================================
+FILE: picoflash.c
+================================================================================
+
+// File: picoflash.c
+
+#include "common.h"
+#include "picoflash.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include <hardware/dma.h>
+#include <pico/flash.h>
+
+#include "error.h"
+
+
+PUBLIC uint8_t* Flash_Page_Number_To_Address(size_t page_number)
+{
+    uint8_t* address = BAD_FLASH_ADDRESS;
+
+    if (page_number < MAX_FLASH_PAGE_NUMBER)
+    {
+        address = (uint8_t*)(FLASH_RESERVED_START + (page_number * FLASH_PAGE_SIZE));
+    }
+    return address;
+}
+
+
+PUBLIC uint8_t* Flash_Sector_Number_To_Address(size_t sector_number)
+{
+    uint8_t* address = BAD_FLASH_ADDRESS;
+
+    if (sector_number < MAX_FLASH_SECTOR_NUMBER)
+    {
+        address = (uint8_t*)(FLASH_RESERVED_START + (sector_number * FLASH_SECTOR_SIZE));
+    }
+    return address;
+}
+
+
+PRIVATE uint32_t number_to_offset(size_t number, size_t size, size_t max)
+{
+    uint32_t offset = BAD_FLASH_OFFSET;
+
+    if (number < max)
+    {
+        uint32_t flash_address = FLASH_RESERVED_START + (number * size);
+        offset = flash_address - XIP_BASE;   // XIP_BASE = 0x10000000
+    }
+    return offset;
+}
+
+#define page_number_to_offset(number) number_to_offset(number, FLASH_PAGE_SIZE, MAX_FLASH_PAGE_NUMBER)
+#define sector_number_to_offset(number) number_to_offset(number, FLASH_SECTOR_SIZE, MAX_FLASH_SECTOR_NUMBER)
+
+
+//---------------------------------------------------------------------------------------------------------------------
+PUBLIC bool Flash_Sector_Is_Blank(size_t sector_number)
+//
+// Check is a flash sector is actually blank.
+// Return: true if whole sector is blank.
+{
+    uint8_t* ptr = Flash_Sector_Number_To_Address(sector_number);
+
+    if (ptr != BAD_FLASH_ADDRESS)
+    {
+        size_t count = FLASH_SECTOR_SIZE / sizeof(*ptr);
+
+        while (count--)
+        {
+            if (*ptr++ != 0xFF) { return false; }
+        }
+        return true;
+    }
+    return false;
+}
+
+
+PRIVATE void wait_for_xip_dma(void)
+//
+// Wait for any DMA still reading from XIP space (flash or PSRAM).
+// Call only from a flash_safe_execute handler, so no new transfer can be started by an IRQ.
+{
+    for (uint chan = 0; chan < NUM_DMA_CHANNELS; ++chan)
+    {
+        while (dma_channel_is_busy(chan))
+        {
+            uintptr_t addr = dma_channel_hw_addr(chan)->read_addr;
+
+            if (addr < XIP_BASE || addr >= SRAM_BASE) { break; }    // Not reading XIP.
+
+            tight_loop_contents();
+        }
+    }
+}
+
+
+PRIVATE void flash_sector_erase_handler(void *param)
+//
+// This function will be called when it's safe to call flash_range_erase.
+{
+    uintptr_t *p = (uintptr_t *)param;
+    uint32_t offset = (uint32_t)p[0];
+    wait_for_xip_dma();
+    flash_range_erase(offset, FLASH_SECTOR_SIZE);
+}
+
+
+PUBLIC int Flash_Erase_Sector(size_t sector_number)
+{
+    int result = PICO_ERROR_INVALID_ARG;
+    uint32_t offset = sector_number_to_offset(sector_number);
+
+    if (offset != BAD_FLASH_OFFSET)
+    {
+        if (!Flash_Sector_Is_Blank(sector_number))     // Already blank?
+        {
+            uintptr_t params[] = { (uintptr_t)offset };
+            result = flash_safe_execute(flash_sector_erase_handler, params, UINT32_MAX);
+            if (result)
+                printf("Flash Erased: result %d\n", result);
+        }
+        else {result = PICO_OK; }
+    }
+    else { POST_ERROR("bad block_number %d", sector_number); }
+
+    return result;
+}
+
+
+PUBLIC int Flash_Erase_All_Sectors(void)
+{
+    int result = PICO_OK;
+    size_t sector_number = 0;
+
+    while (result == PICO_OK && sector_number < MAX_FLASH_SECTOR_NUMBER)
+    {
+        result = Flash_Erase_Sector(sector_number);
+        ++sector_number;
+    }
+
+    return result;
+}
+
+
+//---------------------------------------------------------------------------------------------------------------------
+
+PRIVATE void flash_write_handler(void *param) 
+//
+// This function will be called when it's safe to call flash_range_program.
+{
+    uintptr_t *p = (uintptr_t *)param;
+    uint32_t offset = (uint32_t)p[0];
+    const uint8_t *data = (const uint8_t *)p[1];
+    size_t size = (size_t)p[2];
+
+    wait_for_xip_dma();
+    flash_range_program(offset, data, size);
+}
+
+PUBLIC int Flash_Write_Buff(size_t page_number, const uint8_t* buff, size_t buff_size_bytes)
+//
+// buff may be anywhere (SRAM, flash or PSRAM): each page is copied to SRAM before programming.
+// Stops at the first failed page.
+{
+    int result = PICO_ERROR_INVALID_ARG;
+    uint32_t offset = page_number_to_offset(page_number);
+
+    if (buff && offset != BAD_FLASH_OFFSET)
+    {
+        if (buff_size_bytes <= MAX_FLASH_OFFSET - offset)
+        {
+            uint8_t page[FLASH_PAGE_SIZE];      // On the stack, so in SRAM.
+            size_t done = 0;
+
+            while (done < buff_size_bytes)
+            {
+                size_t chunk = buff_size_bytes - done;
+
+                if (chunk > FLASH_PAGE_SIZE) { chunk = FLASH_PAGE_SIZE; }
+
+                memset(page, 0xFF, FLASH_PAGE_SIZE);    // Pad a partial last page.
+                memcpy(page, buff + done, chunk);
+
+                uintptr_t params[] = {
+                    (uintptr_t)(offset + done),
+                    (uintptr_t)page,
+                    (uintptr_t)FLASH_PAGE_SIZE
+                };
+                result = flash_safe_execute(flash_write_handler, params, UINT32_MAX);
+
+                if (result != PICO_OK) { break; }
+
+                done += chunk;
+            }
+        }
+        else { POST_ERROR("buff_size %u too big!", (unsigned)buff_size_bytes); }
+    }
+    else { POST_ERROR("bad arg: buff %p, page_number %u!", buff, (unsigned)page_number); }
+
+    return result;
+}
+
+
+// EndFile: picoflash.c
+
+
+
+================================================================================
+FILE: picoflash.h
+================================================================================
+
+// File: picoflash.h
+
+#ifndef PICOFLASH_H
+#define PICOFLASH_H
+
+#include <hardware/flash.h>
+
+
+#define BAD_FLASH_OFFSET 0xFFFFFFFF
+#define BAD_FLASH_ADDRESS ((uint8_t*)0xFFFFFFFF)
+#define BAD_FLASH_SECTOR (MAX_FLASH_SECTOR_NUMBER + 1)
+
+// extern const uint8_t __flash_rsvd_start[];     // 0x101FC000 (0)
+// extern const uint8_t __flash_rsvd_end[];       // 0x10200000 (16384)
+
+#define __flash_rsvd_start 0x101FC000
+#define __flash_rsvd_end  0x10200000
+
+#define FLASH_RESERVED_START  ((uint32_t)__flash_rsvd_start)
+#define FLASH_RESERVED_END    ((uint32_t)__flash_rsvd_end)
+
+#define FLASH_RESERVED_SIZE   (FLASH_RESERVED_END - FLASH_RESERVED_START)
+
+typedef uint32_t flash_offset_t;               // Type for flash operations.
+
+#define MAX_FLASH_SECTOR_NUMBER 4
+#define MAX_FLASH_PAGE_NUMBER  (MAX_FLASH_SECTOR_NUMBER * (FLASH_SECTOR_SIZE / FLASH_PAGE_SIZE))
+
+#define MAX_FLASH_OFFSET ((uint32_t)__flash_rsvd_end - XIP_BASE)
+
+
+extern uint8_t* Flash_Page_Number_To_Address(size_t /*page_number*/);
+extern uint8_t* Flash_Sector_Number_To_Address(size_t /*sector_number*/);
+
+extern int Flash_Erase_Sector(size_t /*sector_number*/);
+extern int Flash_Erase_All_Sectors(void);
+
+extern int Flash_Write_Buff(size_t page_number, const uint8_t* /*buff*/, size_t /*buff_size_bytes*/);
+
+extern bool Flash_Sector_Is_Blank(size_t /*sector_number*/);
+//
+// Check is a flash sector is actually blank.
+// Return: true if whole sector is blank.
+
+#endif //PICOFLASH_H
+
+// End File: picoflash.h
+
+
+// extern bool Flash_Read_Buff(size_t /*page_number*/, uint8_t* /*buff*/, size_t /*buff_size_bytes*/);
+
+// #define FLASH_WRITE_SIZE 256                   // Minimum amount of data you can write at once.
+// #define FLASH_CHUNK_SIZE 4096                  // Minimum amount of data you can erase at once.
+// #define NUM_FLASH_CHUNK 256
+
+// #define MAX_BPAGE 16    // Valid bpages are 0 - 15.
+
+// #define BPAGE_VALID(bpage) ((bpage) >= 0 && (bpage) < MAX_BPAGE)
+
+// extern uint32_t* BPage_To_Address(int bpage);
+
+// extern bool BPage_Is_Blank(int bpage);
+// //
+// // Check is a flash page is actually blank.
+// // Return: true if page is blank.
+
+// extern uint16_t BPage_Blank_Pages(void);
+// //
+// // Scan through all pages and check for blanks.
+// // Return mask with 1 set for each blank page.
+
+// extern bool BPage_Erase_Page(int bpage);
+// //
+// // Erase a flash page.
+
+// extern void BPage_Erase_All_Pages(void);
+// //
+// // Erase every non-blank flash page.
+
+// extern bool BPage_Write_Blob(int bpage, uint8_t* buff);
+// extern bool BPage_Read_Blob(int bpage, uint8_t* buff);
+
+// extern bool BPage_Verify_Checksum(int bpage);
+
+
+
+
+================================================================================
+FILE: picopins.c
+================================================================================
+
+// File: picopins.c
+
+#include "common.h"
+
+#include "picopins.h"
+
+
+//#define PICOPINS_RESERVED 0xFF800000
+#define PICOPINS_RESERVED 0x0000000000000F33ULL
+
+
+PRIVATE void start_critical(picopins_t* pins)
+{
+    critical_section_enter_blocking(&pins->picopins_cs);
+}
+
+PUBLIC gpio_mask_t PicoPin_Set(picopins_t* pins, gpio_mask_t new)
+{
+    start_critical(pins);
+//    critical_section_enter_blocking(&pins->picopins_cs);
+
+    gpio_mask_t old = pins->picopins;
+
+    pins->picopins = new;
+
+    critical_section_exit(&pins->picopins_cs);
+
+    return old;
+}
+
+
+PUBLIC gpio_mask_t PicoPin_Reset(picopins_t* pins)
+{
+    return PicoPin_Set(pins, PICOPINS_RESERVED);
+}
+
+
+PUBLIC void PicoPin_Initialize(picopins_t* pins)
+{
+    critical_section_init(&pins->picopins_cs);
+    PicoPin_Reset(pins);
+}
+
+
+PRIVATE gpio_mask_t picopin_mask(uint8_t pin)
+{
+    return (pin <= PICOPIN_MAX) ? 1ULL << pin : 0;
+}
+
+
+PUBLIC bool PicoPin_Reserve(picopins_t* pins, uint8_t pin)
+{
+    bool result = false;
+    gpio_mask_t mask = picopin_mask(pin);
+
+    if (mask)
+    {
+        start_critical(pins);
+//      critical_section_enter_blocking(&pins->picopins_cs);
+        if (mask && !(pins->picopins & mask))
+        {
+            pins->picopins |= mask;
+            result = true;
+        }
+        critical_section_exit(&pins->picopins_cs);
+    }
+
+    return result;
+}
+
+
+PUBLIC void PicoPin_Release(picopins_t* pins, uint8_t pin)
+{
+    gpio_mask_t mask = picopin_mask(pin);
+
+    if (mask) 
+    {
+        start_critical(pins);
+//        critical_section_enter_blocking(&pins->picopins_cs);
+        pins->picopins &= ~mask; 
+        critical_section_exit(&pins->picopins_cs);
+    }
+}
+
+
+PUBLIC bool PicoPin_isReserved(picopins_t* pins, uint8_t pin)
+{
+    bool result = false;
+    gpio_mask_t mask = picopin_mask(pin);
+
+    if (mask) { result = pins->picopins & mask; }
+
+    return result;
+}
+
+
+// EndFile: picopins.c
+
+
+
+================================================================================
+FILE: picopins.h
+================================================================================
+
+// File: picopins.h
+
+#ifndef PICOPINS_H
+#define PICOPINS_H
+
+#include <pico/critical_section.h>
+
+#define PICOPIN_MIN 0
+#define PICOPIN_MAX (NUM_BANK0_GPIOS - 1)    // Depends on the chip package.
+
+#define BAD_PIN_NUMBER 0xFF
+
+#define MAX_PICOPINS 48
+typedef uint64_t gpio_mask_t;
+
+typedef struct picopins
+{
+    critical_section_t picopins_cs;
+
+    gpio_mask_t picopins;
+
+} picopins_t;
+
+extern picopins_t Pico_Pins;    // Master pin set.
+
+extern void PicoPin_Initialize(picopins_t* pins);
+
+extern gpio_mask_t PicoPin_Reset(picopins_t* pins);
+extern gpio_mask_t PicoPin_Set(picopins_t* pins, gpio_mask_t new);
+
+extern bool PicoPin_Reserve(picopins_t* pins, uint8_t pin);
+extern void PicoPin_Release(picopins_t* pins, uint8_t pin);
+extern bool PicoPin_isReserved(picopins_t* pins, uint8_t pin);
+
+#endif  // PICOPINS_H
+
+// EndFile: picopins.h
+
+
+
+================================================================================
+FILE: picopio.c
+================================================================================
+
+// File: picopio.c
+
+#include "common.h"
+#include "picopio.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include <hardware/dma.h>
+
+#include <pico/sem.h>
+#include <pico/critical_section.h>
+
+
+PRIVATE pio_handle_t  Pio_Handle[MAX_PIO_UNITS] = {0};   // Array of pio records.
+
+PRIVATE volatile uint32_t DMA_Start_Mask = 0;            // One bit for every DMA channel that is primed.
+
+// Guards read-modify-write access to DMA_Start_Mask from PIO_DMA_Writer_Prime()
+// and PIO_DMA_Writer_Start(), which may be called from different cores/contexts.
+PRIVATE critical_section_t DMA_Start_Mask_Crit_Sec;
+
+
+typedef struct pio_memory
+{
+    uint16_t Program_Bytes[MAX_PIO_PROGRAM_INSTRUCTIONS];
+    uint16_t High_Water;
+
+} pio_memory_t;
+
+PRIVATE pio_memory_t Pio_Memory[MAX_PIO_DEVICES] = {0};
+
+
+PRIVATE PIO Pio_Unit_to_Device(pio_unit_index index)
+{
+#ifdef PICO_RP2350
+    return (index < 4) ? pio0 : (index < 8) ? pio1 : pio2;
+#else
+    return (index < 4) ? pio0 : pio1;
+#endif
+}
+
+
+PRIVATE pio_device_index Pio_Unit_to_Device_Index(pio_unit_index index)
+{
+    return index / 4;
+}
+
+
+PRIVATE pio_state_machine_index Pio_Unit_to_SM_Index(pio_unit_index index)
+{
+    return index % 4;
+}
+
+
+PRIVATE pio_program_offset buffer_find_offset(const uint16_t *haystack, size_t hay_len,
+                                              const uint16_t *needle,   size_t nee_len)
+//
+// Returns the offset where `needle` first appears inside `haystack`,
+// or BAD_PIO_PROGRAM_OFFSET if not found.
+{
+    // empty needle or  cannot fit, is bad. 
+    if ((nee_len == 0) || (nee_len > hay_len)) { return BAD_PIO_PROGRAM_OFFSET; }
+
+    size_t limit = hay_len - nee_len + 1;
+
+    for (size_t i = 0; i < limit; ++i)
+    {
+        bool match = true;
+
+        for (size_t j = 0; j < nee_len; ++j)
+        {
+            if (haystack[i + j] != needle[j])
+            {
+                match = false;
+                break;
+            }
+        }
+
+        if (match) { return (pio_program_offset)i; }    // found at offset i
+    }
+    return BAD_PIO_PROGRAM_OFFSET;       // not found
+}
+
+
+/**
+ * Load_Pio_Program
+ *
+ * Loads a PIO program into the specified PIO device, with software-side
+ * tracking of instruction memory to avoid duplicate loads.
+ *
+ * Behavior:
+ *  - Checks whether the program's instruction sequence already exists in the
+ *    shadow copy of the PIO instruction memory (Pio_Memory[]). If found,
+ *    returns the existing offset without touching hardware.
+ *
+ *  - If not found, calls pio_add_program() to load the program into the actual
+ *    PIO instruction memory. The returned offset is then mirrored into the
+ *    shadow memory so future loads can detect and reuse it.
+ *
+ *  - Updates High_Water to track the highest instruction index used by this
+ *    PIO device. This is useful for diagnostics or future allocation logic.
+ *
+ * Constraints:
+ *  - The caller must ensure pio_device_index is valid (0..MAX_PIO_DEVICES-1).
+ *  - The program must fit within the 32‑instruction PIO memory region.
+ *  - Only exact instruction-sequence matches are detected; this is not a
+ *    free‑space allocator and does not prevent overlapping programs.
+ *
+ * Returns:
+ *  - >= 0 : The instruction offset where the program resides in PIO memory.
+ *  - -1   : The program could not be found or loaded.
+ */
+PRIVATE pio_program_offset PIO_Load_Program(pio_device_index dev, const pio_program_t *program)
+{
+    // Returned program offset inside the PIO instruction memory.
+    // -1 means "not found / not loaded".
+    pio_program_offset offset = BAD_PIO_PROGRAM_OFFSET;
+
+    // Ensure the PIO index is valid for this device (RP2040 = 2, RP2350 = 3).
+    if (dev < MAX_PIO_DEVICES)
+    {
+        // Local pointer to the shadow copy of this PIO's instruction memory.
+        pio_memory_t* pio_memory = &Pio_Memory[dev];
+
+        // Pointer to the program's 16‑bit instructions.
+        const uint16_t* instructions = program->instructions;
+
+        // Number of instructions in the program.
+        uint8_t length = program->length;
+
+        // Try to find an existing copy of this program in our shadow memory.
+        // This allows reusing already‑loaded programs without re‑adding them.
+        offset = buffer_find_offset(pio_memory->Program_Bytes,
+                                    pio_memory->High_Water,
+                                    instructions,
+                                    length);
+
+        // If not found, we must load the program into the actual PIO block.
+        if (offset == BAD_PIO_PROGRAM_OFFSET)
+        {
+            // Select the correct PIO hardware block (pio0/pio1/pio2).
+            PIO pio_device = Pio_Unit_to_Device(dev);
+
+            if (pio_can_add_program(pio_device, program))
+            {
+                // Ask the SDK to allocate space and load the program into hardware.
+                // Returns the instruction offset inside the PIO's 32‑instruction memory.
+                offset = pio_add_program(pio_device, program);
+
+                // If the program fits inside our shadow memory, store a copy.
+                // This keeps our software-side representation in sync with hardware.
+                if (offset >= 0 && offset <= (MAX_PIO_PROGRAM_INSTRUCTIONS - length))
+                {
+                    // Copy the program instructions into our shadow memory.
+                    memcpy(pio_memory->Program_Bytes + offset,
+                        instructions,
+                        length * sizeof(uint16_t));
+
+                    // Track the highest instruction index used so far.
+                    pio_memory->High_Water = offset + length;
+                }
+            }
+        }
+    }
+    return offset;    // Return the instruction offset (or -1 if not found / not loaded).
+}
+
+
+PRIVATE bool PIO_Claim_Unit(pio_unit_index unit)
+{
+    bool result = false;
+
+    if (unit >= 0 && unit < MAX_PIO_UNITS)
+    {
+        pio_handle_t* pio = &Pio_Handle[unit];
+
+        if (!pio->assigned)
+        {
+            pio_state_machine_index state_machine = pio->state_machine;
+            PIO pio_device = pio->pio_device;
+
+            bool is_enabled = (pio_device->ctrl & (1u << state_machine)) != 0;
+            bool is_claimed = pio_sm_is_claimed(pio_device, state_machine);
+
+                 if (is_enabled) { printf("\n\n *** WS2812_Init: already enabled pio %d, sm %d\n\n\n", pio->unit, state_machine); }
+            else if (is_claimed) { printf("\n\n *** WS2812_Init: already claimed pio %d, sm %d\n\n\n", pio->unit, state_machine); }
+            else
+            {
+                pio_sm_claim(pio_device, state_machine);
+                pio->assigned = true;
+                result = true;
+            }
+        }
+    }
+    return result;
+}
+
+
+/**
+ * PIO_Find_Free
+ *
+ * Finds (and claims) a PIO unit that can run the given program, reusing an
+ * already-loaded copy of the program where possible.
+ *
+ * Behavior:
+ *  - Pass 1: for each PIO device, checks the shadow memory for an existing
+ *    copy of the program. If found, tries to claim a free unit on that same
+ *    device so the program can be reused without touching PIO hardware.
+ *  - Pass 2: if no device already has the program loaded (or none of that
+ *    device's units were free), finds a device with enough instruction-memory
+ *    headroom for the program, claims a free unit on it, and loads the
+ *    program there via PIO_Load_Program().
+ *
+ * Returns:
+ *  - A pointer to the claimed pio_handle_t on success.
+ *  - NULL if no unit could be claimed, or the program doesn't fit anywhere.
+ */
+PUBLIC pio_handle_t* PIO_Allocate(const pio_program_t *program)
+{
+    const uint16_t* instructions = program->instructions;
+    uint8_t         length       = program->length;
+    pio_handle_t*   pio   = NULL;
+
+    // Pass 1: program already loaded somewhere? Try to claim a free unit on
+    // that device so we can reuse it without touching PIO hardware.
+    for (pio_device_index dev = 0; dev < MAX_PIO_DEVICES && pio == NULL; ++dev)
+    {
+        pio_memory_t* pio_memory = &Pio_Memory[dev];
+
+        pio_program_offset offset = buffer_find_offset(pio_memory->Program_Bytes,
+                                                        pio_memory->High_Water,
+                                                        instructions,
+                                                        length);
+        if (offset != BAD_PIO_PROGRAM_OFFSET)
+        {
+            pio_unit_index first = dev * PIO_UNITS_PER_DEVICE;
+            pio_unit_index last  = first + PIO_UNITS_PER_DEVICE;
+
+            for (pio_unit_index idx = first; idx < last; ++idx)
+            {
+                if (PIO_Claim_Unit(idx))
+                {
+                    pio = &Pio_Handle[idx];
+                    pio->offset = offset;
+                    break;
+                }
+            }
+        }
+    }
+
+    // Pass 2: not loaded anywhere (or no free unit where it was loaded).
+    // Find a device with room for it, claim a free unit, and load it there.
+    if (pio == NULL)
+    {
+        for (pio_device_index dev = 0; dev < MAX_PIO_DEVICES && pio == NULL; ++dev)
+        {
+            PIO pio_device = Pio_Unit_to_Device(dev * PIO_UNITS_PER_DEVICE);
+
+            if (!pio_can_add_program(pio_device, program))
+            {
+                continue;   // Program doesn't fit in this device's instruction memory.
+            }
+
+            pio_unit_index first = dev * PIO_UNITS_PER_DEVICE;
+            pio_unit_index last  = first + PIO_UNITS_PER_DEVICE;
+
+            for (pio_unit_index idx = first; idx < last; ++idx)
+            {
+                if (PIO_Claim_Unit(idx))
+                {
+                    pio_program_offset offset = PIO_Load_Program(dev, program);
+
+                    if (offset != BAD_PIO_PROGRAM_OFFSET)
+                    {
+                        pio = &Pio_Handle[idx];
+                        pio->offset = offset;
+                    }
+                    // NOTE: if PIO_Load_Program() ever fails here despite
+                    // pio_can_add_program() having said yes, the unit claimed
+                    // by PIO_Setup_Pio() above is left claimed with pio_handle
+                    // still NULL — there's currently no PIO_Release_Pio() to
+                    // undo that claim. Flagging so it isn't a silent leak.
+                    break;
+                }
+            }
+        }
+    }
+
+    return pio;
+}
+
+
+PUBLIC void PIO_DMA_Writer_Init(pio_handle_t* pio_handle)
+{
+    static bool DMA_Start_Mask_Crit_Sec_Ready = false;
+
+    if (!DMA_Start_Mask_Crit_Sec_Ready)
+    {
+        critical_section_init(&DMA_Start_Mask_Crit_Sec);
+        DMA_Start_Mask_Crit_Sec_Ready = true;
+    }
+
+    // Get a free channel, panic() if there are none
+    dma_channel_index chan = pio_handle->DMA_Write = dma_claim_unused_channel(true);
+    dma_channel_config cfg = dma_channel_get_default_config(chan);
+    PIO pio_device = pio_handle->pio_device;
+
+    channel_config_set_transfer_data_size(&cfg, DMA_SIZE_32);
+    channel_config_set_read_increment(&cfg, true);
+    channel_config_set_write_increment(&cfg, false);
+    channel_config_set_dreq(&cfg, pio_get_dreq(pio_device, pio_handle->state_machine, true));
+
+    volatile void *write_addr = &pio_device->txf[pio_handle->state_machine];
+
+    dma_channel_configure(chan,           // Channel to be configured
+                          &cfg,           // The configuration we just created
+                          write_addr,     // The initial write address
+                          0,              // The initial read address
+                          0,              // Number of transfers; in this case each is 4 bytes.
+                          false );        // Don't start immediately.
+}
+
+
+/**
+ * PIO_DMA_Writer_Prime
+ *
+ * Prepares a DMA channel for a PIO TX FIFO write operation by configuring
+ * the transfer count and the source buffer address. This does not start
+ * the DMA transfer; it only primes the channel so that a later call to
+ * dma_start_channel_mask() can trigger one or more channels simultaneously.
+ *
+ * Parameters:
+ *   chan      - DMA channel number previously configured for PIO TX writes.
+ *   buff      - Pointer to the source buffer containing 32‑bit PIO words.
+ *   num_leds  - Number of 32‑bit words to transfer (typically LED count).
+ *
+ * Behavior:
+ *   - Sets the DMA transfer count to num_leds (each transfer is 32 bits).
+ *   - Sets the DMA read address to buff.
+ *   - Leaves the write address and DREQ configuration untouched (set earlier
+ *     in PIO_DMA_Writer_Init).
+ *
+ * Notes:
+ *   - This function does not validate buffer size; caller must ensure buff
+ *     contains at least num_leds 32‑bit entries.
+ *   - This function does not start the DMA; caller must invoke
+ *     PIO_DMA_Writer_Start() or dma_start_channel_mask().
+ *   - Access to DMA_Start_Mask is protected by a critical section so that
+ *     concurrent priming (e.g. from both cores or an IRQ) can't lose an
+ *     update to another in-flight read-modify-write.
+ */
+PUBLIC void PIO_DMA_Writer_Prime(dma_channel_index dma, uint32_t* buff, int num_leds)
+{
+    // Configure how many 32‑bit transfers the DMA will perform.
+    dma_channel_set_trans_count(dma, num_leds, false);
+
+    // Set the source buffer address for the DMA read side.
+    // The write address (PIO TX FIFO) was already configured in Init.
+    dma_channel_set_read_addr(dma, buff, false);
+
+    critical_section_enter_blocking(&DMA_Start_Mask_Crit_Sec);
+    DMA_Start_Mask |= (1 << dma);
+    critical_section_exit(&DMA_Start_Mask_Crit_Sec);
+}
+
+
+PUBLIC void PIO_DMA_Writer_Start(void)
+{
+    uint32_t mask;
+
+    critical_section_enter_blocking(&DMA_Start_Mask_Crit_Sec);
+    mask = DMA_Start_Mask;
+    DMA_Start_Mask = 0;
+    critical_section_exit(&DMA_Start_Mask_Crit_Sec);
+
+    // Atomically start all DMA channels specified in the mask.
+    dma_start_channel_mask(mask);
+}
+
+
+PUBLIC void PicoPIO_Initialize(void)
+//
+// Called once by main to preapre everything.
+{
+    pio_handle_t*pio = Pio_Handle;
+    size_t count = MAX_PIO_UNITS;
+    pio_unit_index unit = 0;
+
+    while (count--)
+    {
+        pio->unit = unit;
+        pio->device = Pio_Unit_to_Device_Index(unit);
+        pio->state_machine = Pio_Unit_to_SM_Index(unit);
+        pio->pio_device = Pio_Unit_to_Device(unit);
+        pio->assigned = pio->ready = false;
+        pio->offset = BAD_PIO_PROGRAM_OFFSET;
+        ++unit;  ++pio;
+    }
+}
+
+// Endfile: picopio.c
+
+
+
+================================================================================
+FILE: picopio.h
+================================================================================
+
+// File: picopio.h
+
+#ifndef PICOPIO_H
+#define PICOPIO_H
+
+#include <hardware/pio.h>
+
+#ifdef PICO_RP2350
+#define MAX_PIO_UNITS 12
+#define MAX_PIO_DEVICES 3
+#else
+#define MAX_PIO_UNITS 8
+#define MAX_PIO_DEVICES 2
+#endif
+
+// Number of PIO units (state machines) per PIO device.
+#define PIO_UNITS_PER_DEVICE 4
+
+#define MAX_PIO_PROGRAM_INSTRUCTIONS 32
+
+typedef int8_t pio_unit_index;                 // Uiniq index for every possible pio state machine RP2040(0-7) or RP2350(0-11)
+typedef uint8_t pio_device_index;               // Index for the pio hardware device RP2040(0-1) or RP2350(0-2)
+typedef uint8_t pio_state_machine_index;        // State machine on device (0-3)
+typedef uint8_t dma_channel_index;              // DMA channel associated with write fifo.
+typedef int8_t pio_program_offset;             // Offset into PIO program buffer (0-31)
+
+#define BAD_PIO_PROGRAM_OFFSET ((pio_program_offset)(-1))
+#define BAD_PIO_UNIT_INDEX ((pio_unit_index)(-1))
+
+
+typedef struct pio_handle
+{
+    PIO pio_device;                                // PIO device pointer.
+
+    pio_unit_index unit;                    // pio unit index.
+    pio_device_index device;                // pio device index.
+    pio_state_machine_index state_machine;  // State machine number.
+    pio_program_offset offset;              // Offset for start of program.
+    dma_channel_index DMA_Write;            // DMA channel.
+
+    bool assigned;                          // true when pio unit has been assigned.
+    bool ready;                             // true when pio is all setup.
+
+} pio_handle_t;
+
+// Prepare PIO system for use.
+//
+extern void PicoPIO_Initialize(void);
+
+// Claims and prepares a PIO state machine for use based on a logical index.
+//extern bool PIO_Claim_Unit(pio_unit_index index);
+
+// Loads a PIO program into hardware (or reuses an existing load) and returns its offset.
+//extern pio_program_offset PIO_Load_Program(pio_device_index /*index*/, const pio_program_t * /*program*/);
+
+// Find a free pio unit.  Try for one with program already loaded.
+// Load program if needed.
+//
+extern pio_handle_t* PIO_Allocate(const pio_program_t *program);
+
+// Initializes a DMA channel for writing 32‑bit words into a PIO TX FIFO.
+extern void PIO_DMA_Writer_Init(pio_handle_t* pio_handle);
+
+// Primes a DMA channel with the source buffer and transfer count (does not start DMA).
+extern void PIO_DMA_Writer_Prime(dma_channel_index chan, uint32_t* buff, int num_leds);
+
+// Starts one or more previously‑primed DMA channels using a channel bitmask.
+extern void PIO_DMA_Writer_Start(void);
+
+#endif // PICOPIO_H
+
+// Endfile: picopio.h
+
+
+================================================================================
+FILE: picopwm.c
+================================================================================
+
+// File: picopwm.c
+
+#include "common.h"
+#include "picopwm.h"
+
+#include <stdio.h>
+#include <math.h>
+
+#include <hardware/pwm.h>
+#include <pico/stdlib.h>
+
+#include "error.h"
+#include "picopins.h"
+
+
+const uint32_t WRAP = 10000;    // Controls PWM frequency.
+
+#define GAMMA 2.2
+
+
+typedef struct 
+{
+    bool use_gamma;
+
+    uint32_t pin;
+    uint32_t slice_num;
+    uint32_t channel;
+    uint32_t duty;
+    uint32_t bright;
+
+} PICO_PWM;
+
+PRIVATE PICO_PWM pwm_pins[MAX_PWM_PIN] = {0};
+
+PRIVATE void* PicoPWM_Get_Record(uint8_t pin)
+{
+    if (pin < MAX_PWM_PIN)
+    {
+        return &pwm_pins[pin];
+    }
+    else { POST_ERROR("Can't %d!\n", pin); }
+
+    return NULL;
+}
+
+
+PRIVATE uint32_t apply_gamma(uint32_t x)
+{
+    double v = (double)x;
+    double f = v / (double)MAX_BRIGHT;
+    double d = pow(f, GAMMA) * WRAP;
+
+    return (uint32_t)d;
+}
+
+
+PUBLIC bool PicoPWM_Initialize(uint8_t pin, bool use_gamma)
+{
+    PICO_PWM* pwm = PicoPWM_Get_Record(pin);
+
+    if (pwm)
+    {
+        pwm->pin = pin;
+        pwm->use_gamma = use_gamma;
+
+        gpio_set_function(pin, GPIO_FUNC_PWM);
+
+        pwm->channel =   pwm_gpio_to_channel(pin);
+        pwm->slice_num = pwm_gpio_to_slice_num(pin);
+
+        pwm_set_wrap(pwm->slice_num, WRAP);
+
+        pwm_set_chan_level(pwm->slice_num, pwm->channel, pwm->duty);
+
+        pwm_set_enabled(pwm->slice_num, true);                      // Set the PWM running
+
+        return true;
+    }
+    else { POST_ERROR("can't  get pwm %d!", pin); }
+
+    return false;
+}
+
+
+PUBLIC void PicoPWM_Set_Bright(uint8_t pin, uint32_t bright)
+{
+    PICO_PWM* pwm = PicoPWM_Get_Record(pin);
+
+    if (pwm)
+    {
+        if (bright > MAX_BRIGHT) { bright = MAX_BRIGHT; }
+
+        pwm->bright = bright;
+
+        pwm->duty = pwm->use_gamma ? apply_gamma(bright) 
+                                   : (bright * WRAP) / MAX_BRIGHT;
+
+        pwm_set_chan_level(pwm->slice_num, pwm->channel, pwm->duty);
+    }
+    else { POST_ERROR("can't  get pwm %d!", pin); }
+}
+
+
+PUBLIC uint32_t PicoPWM_Get_Bright(uint8_t pin)
+{
+    PICO_PWM* pwm = PicoPWM_Get_Record(pin);
+
+    if (!pwm) { POST_ERROR("can't  get pwm %d!", pin); }
+
+    return pwm ? pwm->bright : 0;
+ }
+
+
+// Endfile: picopwm.c
+
+
+================================================================================
+FILE: picopwm.h
+================================================================================
+
+// File: picopwm.h
+
+#ifndef PICOPWM_H
+#define PICOPWM_H
+
+#define MAX_PWM_PIN 32
+
+#define MAX_BRIGHT 1000     // 100.0%
+
+#define USE_GAMMA true
+#define USE_LINEAR false
+
+extern bool PicoPWM_Initialize(uint8_t /*pin*/, bool /*use_gamma*/);
+extern void PicoPWM_Set_Bright(uint8_t /*pin*/, uint32_t /*bright*/);
+extern uint32_t PicoPWM_Get_Bright(uint8_t /*pin*/);
+
+#endif  // PICOPWM_H
+
+
+// EndFile: picopwm.h
+
+
+
+================================================================================
+FILE: psram.c
+================================================================================
+
+// File: psram.c
+
+#include "common.h"
+#include "balloc.h"
+
+#include <hardware/structs/xip.h>
+#include <hardware/sync.h>
+
+#include <pico/stdlib.h>
+
+
+#define GPIO_PSRAM_CS 47    // Chip Select pin for PSRAM (GPIO 47 on Raspberry Pi Pico)
+
+
+#ifdef PICO_USE_PSRAM
+#define BALLOC_START ((uint8_t*)0x11000000)   // Start address of PSRAM
+#define BALLOC_SIZE  (8 * 1024 * 1024)        // Size of balloc PSRAM (8 MB)
+#define BALLOC_START_UNCACHED ((uint8_t*)0x15000000)   // Start address of PSRAM (uncached)
+#else
+// No PSRAM in this build: put the balloc heap in a static SRAM array.
+#ifdef PICO_RP2040
+#define BALLOC_SIZE  (16 * 1024)              // 16 KB
+#else
+#define BALLOC_SIZE  (8 * 1024)               // 8 KB
+#endif
+PRIVATE uint8_t Sram_Heap[BALLOC_SIZE] __attribute__((aligned(8)));
+#define BALLOC_START (Sram_Heap)
+#define BALLOC_START_UNCACHED BALLOC_START    // SRAM needs no uncached alias.
+#endif
+
+#define BALLOC_TEST 0x55AA55AA
+
+PUBLIC bool     PSRAM_Ready  = false;
+PUBLIC balloc_h PSRAM_Balloc = NIL;
+
+
+PRIVATE inline bool psram_ready(void) 
+{
+    volatile uint32_t *p = (uint32_t*)BALLOC_START_UNCACHED;
+    uint32_t old = *p;
+    *p = BALLOC_TEST;
+    uint32_t v = *p;
+    *p = old;
+    return v == BALLOC_TEST;
+}
+
+
+PUBLIC balloc_h PSram_Init(void)
+{
+#ifdef PICO_USE_PSRAM
+    gpio_set_function(GPIO_PSRAM_CS, GPIO_FUNC_XIP_CS1);    // 1. Configure the PSRAM Chip Select Pin (GPIO 47) for XIP CS1
+    xip_ctrl_hw->ctrl |= XIP_CTRL_WRITABLE_M1_BITS;         // 2. Enable write access to the external XIP memory region (PSRAM)
+#endif
+    PSRAM_Ready = psram_ready();
+
+    if (PSRAM_Ready)
+    {
+        PSRAM_Balloc = Balloc_Init(BALLOC_START, BALLOC_SIZE);
+    }
+
+    // Use default QMI register values.   No need for setup.
+
+    return PSRAM_Balloc;                                    // 3. Initialize the balloc heap inside PSRAM
+}
+
+
+PUBLIC bool Is_Psram_Ptr(const void* ptr)
+{
+    uintptr_t p = (uintptr_t)ptr;
+    uintptr_t base = (uintptr_t)BALLOC_START;
+    uintptr_t end  = base + BALLOC_SIZE;
+
+    return (p >= base) && (p < end);
+}
+
+
+// End of file: psram.c
+
+
+
+================================================================================
+FILE: psram.h
+================================================================================
+
+// File: psram.h
+
+#ifndef PSRAM_H
+#define PSRAM_H
+
+#include "balloc.h"
+
+extern bool PSRAM_Ready;
+extern balloc_h PSRAM_Balloc;
+
+extern balloc_h PSram_Init(void);
+
+bool Is_Psram_Ptr(const void* ptr);
+
+#endif // PSRAM_H
+
+// End of file: psram.h
+
+
+
+================================================================================
+FILE: ws2812.c
+================================================================================
+
+// File: ws2812.c
+
+#include "common.h"
+#include "ws2812.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include <hardware/dma.h>
+#include <hardware/sync.h>
+#include <pico/critical_section.h>
+
+#include "ws2812.pio.h"
+
+#include "balloc.h"
+#include "error.h"
+
+
+#define WS2812_TICK_TIME 10  // milliseconds.
+
+
+PRIVATE ws2812_strip_t Led_Strip[MAX_LED_STRIPS] = {0};
+PRIVATE size_t Led_Strip_Count = 0;            // Number of fully set up strips.
+
+PRIVATE volatile uint32_t Dirty_Strips = 0;
+PRIVATE critical_section_t Dirty_Strips_Crit_Sec;
+PRIVATE volatile bool Is_Running = false;      // True once the lock and tick are ready.
+
+int DMA_Busy_Event = 0;
+
+
+PUBLIC ws2812_strip_t* WS2812_Get_Led_Strip(uint8_t pin)
+{
+    for (size_t idx = 0; idx < Led_Strip_Count; ++idx)
+    {
+        if (Led_Strip[idx].pin == pin) { return &Led_Strip[idx]; }
+    }
+    return NULL;
+}
+
+
+PRIVATE bool WS2812_Tick(struct repeating_timer* rt)
+{
+    UNUSED(rt);
+
+    uint32_t dirty;
+
+    // Snapshot-and-clear the dirty mask under lock, then work from the local
+    // copy - keeps the critical section short and avoids re-reading a mask
+    // that a concurrent Set_Dirty call could still be modifying.
+    critical_section_enter_blocking(&Dirty_Strips_Crit_Sec);
+    dirty = Dirty_Strips;
+    Dirty_Strips = 0;
+    critical_section_exit(&Dirty_Strips_Crit_Sec);
+
+    if (dirty)
+    {
+        for (int idx = 0; idx < MAX_LED_STRIPS; ++idx)
+        {
+            ws2812_strip_t* strip = &Led_Strip[idx];
+            uint32_t mask = 1u << idx;
+
+            // count is non-zero only once the strip is fully set up.
+            if (!(dirty & mask) || !strip->count) { continue; }
+
+            if (dma_channel_is_busy(strip->pio->DMA_Write))
+            {
+                ++DMA_Busy_Event;
+                WS2812_Set_Dirty_Mask(mask);    // Retry this strip next tick.
+            }
+            else
+            {
+                PIO_DMA_Writer_Prime(strip->pio->DMA_Write, strip->buff, strip->count);
+            }
+        }
+
+        PIO_DMA_Writer_Start();                 // Start whatever was primed.
+    }
+    return true;
+}
+
+
+PRIVATE void WS2812_Tick_Init(void)
+{
+    static struct repeating_timer timer_1;      // Timer to call WS2812_Tick.
+
+    if (!Is_Running)
+    {
+        critical_section_init(&Dirty_Strips_Crit_Sec);
+        __dmb();
+        Is_Running = true;
+
+        if (!add_repeating_timer_ms(WS2812_TICK_TIME, WS2812_Tick, NULL, &timer_1))
+        {
+            POST_ERROR("Can't start the WS2812 tick timer!");
+        }
+    }
+}
+
+
+PUBLIC void WS2812_Set_Dirty_Mask(uint32_t mask)
+{
+    if (!Is_Running) { return; }    // No strips yet, so nothing to send.
+
+    critical_section_enter_blocking(&Dirty_Strips_Crit_Sec);
+    Dirty_Strips |= mask;
+    critical_section_exit(&Dirty_Strips_Crit_Sec);
+}
+
+
+PUBLIC void WS2812_Set_Dirty_Pin(uint8_t pin)
+{
+    for (size_t idx = 0; idx < Led_Strip_Count; ++idx)
+    {
+        if (Led_Strip[idx].pin == pin)
+        {
+            WS2812_Set_Dirty_Mask(1u << idx);
+            return;
+        }
+    }
+    POST_ERROR("Can't find pin %d\n", pin);
+}
+
+
+PUBLIC bool WS2812_Setup_Pio(uint pin, uint num_leds, bool is_rgbw)
+{
+    if (Led_Strip_Count >= MAX_LED_STRIPS)
+    {
+        POST_ERROR("Can't allocate a led_strip!");
+        return false;
+    }
+
+    // The slot is not claimed until everything has succeeded.
+    ws2812_strip_t* strip = &Led_Strip[Led_Strip_Count];
+
+    uint32_t* buff = Ballocz(PSRAM_Balloc, num_leds * sizeof(uint32_t));
+
+    if (!buff)
+    {
+        POST_ERROR("Can't allocate a buffer!");
+        return false;
+    }
+
+    pio_handle_t* pio = PIO_Allocate(&ws2812_program);
+
+    if (!pio)
+    {
+        POST_ERROR("Can't allocate a PIO!");    // buff is not freed here.
+        return false;
+    }
+
+    strip->pin  = pin;
+    strip->buff = buff;
+    strip->pio  = pio;
+
+    ws2812_program_init(pio->pio_device, pio->state_machine, pio->offset, pin, 800000, is_rgbw);
+    PIO_DMA_Writer_Init(pio);
+    WS2812_Tick_Init();
+
+    // Publish last: the tick may already be running for other strips.
+    __dmb();
+    strip->count = num_leds;
+    ++Led_Strip_Count;
+
+    return true;
+}
+
+
+// EndFile: ws2812.c
+
+
+
+================================================================================
+FILE: ws2812.h
+================================================================================
+
+#ifndef WS2812_H
+#define WS2812_H
+
+#include "picopio.h"
+
+#define MAX_LED_STRIPS 4
+
+typedef struct ws2812_strip
+{
+    pio_handle_t* pio;    // pio_handle.
+
+    int pin;             // Pin number for led strip.
+    size_t count;        // Number of elements (uint32_t)
+    uint32_t* buff;      // Buffer to send.
+
+} ws2812_strip_t;
+
+extern bool WS2812_Setup_Pio(uint pin, uint num_leds, bool is_rgbw);
+extern void WS2812_Set_Dirty_Mask(uint32_t phy_mask);
+extern void WS2812_Set_Dirty_Pin(uint8_t pin);
+extern ws2812_strip_t* WS2812_Get_Led_Strip(uint8_t pin);
+
+
+// extern void WS2812_Init(void);
+// extern void WS2812_Set_Num_LEDS(int phy_idx, size_t num_leds, uint32_t* buff);
+// extern void WS2812_Prime_Send(uint32_t phy_mask, uint32_t* buff);
+// extern void WS2812_Do_Send(void);
+// extern void WS2812_Set_Primed(uint32_t phy_mask);
+
+#endif // WS2812_H
+
+

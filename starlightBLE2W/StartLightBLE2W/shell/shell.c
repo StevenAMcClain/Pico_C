@@ -137,7 +137,7 @@ typedef struct
 {
     char     line[SESSION_LINE_MAX];
     uint16_t len;
-    uint8_t  gen;                   // Conn_Gen() at OPEN; stale DATA is ignored.
+    uint32_t gen;                   // Conn_Gen() at OPEN; stale DATA is ignored.
     bool     active;
     bool     discarding;            // Dropping the rest of an over-long line.
 
@@ -175,7 +175,7 @@ PRIVATE void line_too_long(int slot)
 
 
 // Called by consume() for every message from core 0, in order.
-PRIVATE void shell_packet(spsc_type_t type, int slot, uint8_t gen, const char* d, uint16_t n)
+PRIVATE void shell_packet(spsc_type_t type, int slot, uint32_t gen, const char* d, uint16_t n)
 {
     session_t* s = &sessions[slot];                     // post() already range-checked slot.
 

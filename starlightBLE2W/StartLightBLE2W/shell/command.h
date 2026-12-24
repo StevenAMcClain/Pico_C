@@ -6,6 +6,7 @@
 #include "atom.h"
 #include "balloc.h"
 #include "evaluator.h"
+#include "parser.h"
 
 
 // Important: command functions must report failures
@@ -23,6 +24,13 @@ typedef enum Command_Code
 
 struct command;   // Foreward.
 
+typedef bool (*arg_parser)
+(
+    parser_t* parser, 
+    atom_t* atom, 
+    const struct command* cmd
+);
+
 typedef const atom_t* (*Command_Cooked_Function)
 (
     context_t* context,
@@ -38,6 +46,24 @@ typedef const atom_t* (*Command_Raw_Function)
     size_t argc,
     const atom_t** argv
 );
+
+
+#define KW_REPEAT   0x01u               // keyword may appear more than once
+
+typedef struct keyword
+{
+    const char* name;                   // NULL terminates the table
+    uint8_t     code;                   // for the executor's switch
+    size_t      min_arity;
+    size_t      max_arity;              // COMMAND_ARITY_VARIADIC allowed
+    uint8_t     flags;
+
+    void* data;                 // user data associated with this match item (optional).
+
+    const char* help;           // Help string for this keyword (optional).
+
+} keyword_t;
+
 
 #define CMD_COOKED_PROTO(cmd) const atom_t* cmd(context_t *E, const struct command* cmdp, size_t argc, const atom_t* argv)
 #define CMD_RAW_PROTO(cmd)    const atom_t* cmd(context_t *E, const struct command* cmdp, size_t argc, const atom_t** argv)
@@ -58,14 +84,16 @@ typedef struct command
     command_code_t code;                    // Match code when matched.
 
     uint8_t min_arity;
-    uint8_t max_arity;   // UINT8_MAX == variadic
+    uint8_t max_arity;    // UINT8_MAX == variadic
 
+    arg_parser arg_parser;                  // Optional argument parser for this command.
+    const keyword_t* keywords;              // NULL if the command takes none
+
+    command_arg_mode_t arg_mode;            // How the command receives its arguments.
     Command_Cooked_Function cooked_func;    // function pointer to call when matched (optional).
     Command_Raw_Function    raw_func;       // With raw unevaluated args.
 
     void* data;                             // user data associated with this match item (optional).
-
-    command_arg_mode_t arg_mode; 
 
     const char* signature;                  // Signature string for this keyword (optional).
     const char* help;                       // Help string for this keyword (optional).
@@ -124,7 +152,7 @@ extern void Dump_Commands(char** buffp, size_t* buffsizep, const char* glob);
 // Notes:
 //   Callers must treat NULL as "no result", not necessarily as an error.
 //
-typedef atom_t* (*buff_output_f)(context_t* context, char** msgp, size_t* len, const char* glob, void* arg);
+typedef const atom_t* (*buff_output_f)(context_t* context, char** msgp, size_t* len, const char* glob, void* arg);
 
 extern const atom_t* Apply_Output(context_t* context, buff_output_f f, const char* glob, void* arg);
 
@@ -133,20 +161,6 @@ extern void Parse_Arg_Bool(const atom_t* arg, bool* result);
 extern void Parse_Arg_String(const atom_t* arg, const char** result);
 
 //--------------------------------------------------------------------------------
-typedef struct keyword
-{
-    const char* name;           // Full match string.
-    uint32_t code;              // Match code when matched.
-
-    void* data;                 // user data associated with this match item (optional).
-
-    const char* help;           // Help string for this keyword (optional).
-
-    uint8_t min_arity;           // Minimum number of arguments expected after the keyword.
-    uint8_t max_arity;           // Maximum number of arguments expected after the keyword.
-    
-} keyword_t;
-
 
 typedef struct keyword_array
 {

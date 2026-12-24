@@ -4,6 +4,7 @@
 #include "parser.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "atom.h"
 #include "command.h"
@@ -14,18 +15,6 @@
 // ----------------------------
 // Pratt Parser using atom_t directly
 // ----------------------------
-
-#define PREC_UNARY      90      // Binds tighter than * and /.
-#define MAX_PARSE_DEPTH 16      // Recursion limit (protects the MCU stack).
-
-typedef struct
-{
-    context_t* context;  // heap, etc.
-    atom_t *cur;         // current atom
-    int depth;           // current recursion depth (shared by nested lists)
-
-} parser_t;
-
 
 PRIVATE atom_t *parse_expression(parser_t *P, int rbp);
 
@@ -90,51 +79,152 @@ PRIVATE bool ends_expression(const atom_t *a)
 }
 
 
-PRIVATE bool command_args(parser_t* parser, atom_t* atom, const command_t* cmd)
+PRIVATE const keyword_t* find_keyword(const command_t* cmd, const atom_t* tok)
 {
-    atom_t *tail = NIL;
-    size_t argc = 0;
+    if (!cmd->keywords || !tok || tok->type != ATOM_TYPE_SYMBOL) { return NULL; }
 
-    atom->data.call.args = NIL;
-
-    // Required arguments
-    //
-    while (argc < cmd->min_arity)
+    for (const keyword_t* kw = cmd->keywords; kw->name; kw++)
     {
-        atom_t *arg = parse_expression(parser, 0);
-
-        if (!arg) { return POST_ERROR("'%s' requires at least %u arguments", cmd->name, cmd->min_arity); }
-
-        if (!append_command_arg(parser, atom, &tail, arg)) { return false; }
-
-        argc++;
+        if (strcmp(tok->data.symbol, kw->name) == 0) { return kw; }
     }
 
-    // Optional arguments
-    //
-    while (argc < cmd->max_arity)
-    {
-        if (!parser->cur || ends_expression(parser->cur)) { break; }
+    return NULL;
+}
 
-        // Variadic commands stop when another command starts.
-        //
-        if (cmd->max_arity == COMMAND_ARITY_VARIADIC &&
-            parser->cur->type == ATOM_TYPE_COMMAND)
+PRIVATE bool parse_arg_list(parser_t* parser, atom_t* atom, atom_t** tail,
+                            const command_t* cmd, const char* name,
+                            size_t min_arity, size_t max_arity)
+{
+    for (size_t argc = 0; argc < max_arity; argc++)
+    {
+        bool required = argc < min_arity;
+
+        bool stop = !parser->cur
+                 || ends_expression(parser->cur)
+                 || find_keyword(cmd, parser->cur)
+                 // Optional variadic args stop when another command starts.
+                 || (!required && max_arity == COMMAND_ARITY_VARIADIC &&
+                     parser->cur->type == ATOM_TYPE_COMMAND);
+
+        if (stop)
         {
+            if (required)
+            {
+                return POST_ERROR("'%s' requires at least %u arguments",
+                                  name, (unsigned)min_arity);
+            }
             break;
         }
 
-        atom_t *arg = parse_expression(parser, 0);
+        atom_t* arg = parse_expression(parser, 0);
 
-        if (!arg) { break; }    // while (argc < cmd->max_arity)
+        if (!arg) { return false; }     // parse_expression posted the error
 
-        if (!append_command_arg(parser, atom, &tail, arg)) { return false; }
-
-        argc++;
+        if (!append_command_arg(parser, atom, tail, arg)) { return false; }
     }
 
     return true;
 }
+
+PRIVATE bool command_args(parser_t* parser, atom_t* atom, const command_t* cmd)
+{
+    atom_t*  tail = NIL;
+    uint32_t seen = 0;                  // limits a table to 32 keywords
+
+    atom->data.call.args = NIL;
+
+    // Positional arguments
+    //
+    if (!parse_arg_list(parser, atom, &tail, cmd, cmd->name,
+                        cmd->min_arity, cmd->max_arity))
+    {
+        return false;
+    }
+
+    // Keyword clauses, in any order
+    //
+    const keyword_t* kw;
+
+    while ((kw = find_keyword(cmd, parser->cur)) != NULL)
+    {
+        uint32_t bit = UINT32_C(1) << (kw - cmd->keywords);
+
+        if ((seen & bit) && !(kw->flags & KW_REPEAT))
+        {
+            return POST_ERROR("'%s': duplicate '%s'", cmd->name, kw->name);
+        }
+        seen |= bit;
+
+        next_atom(parser);         // consume the keyword
+
+        atom_t* rec = Atom_New(parser->context);
+        if (!rec) { return POST_ERROR("out of atoms"); }
+
+        rec->type = ATOM_TYPE_KEYWORD;
+        rec->data.call.keyword = kw;
+        rec->data.call.args    = NIL;
+
+        // Link first, so cleanup of 'atom' also covers the record.
+        if (!append_command_arg(parser, atom, &tail, rec)) { return false; }
+
+        atom_t* kw_tail = NIL;
+
+        if (!parse_arg_list(parser, rec, &kw_tail, cmd, kw->name,
+                            kw->min_arity, kw->max_arity))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+
+// PRIVATE bool command_args(parser_t* parser, atom_t* atom, const command_t* cmd)
+// {
+//     atom_t *tail = NIL;
+//     size_t argc = 0;
+
+//     atom->data.call.args = NIL;
+
+//     // Required arguments
+//     //
+//     while (argc < cmd->min_arity)
+//     {
+//         atom_t *arg = parse_expression(parser, 0);
+
+//         if (!arg) { return POST_ERROR("'%s' requires at least %u arguments", cmd->name, cmd->min_arity); }
+
+//         if (!append_command_arg(parser, atom, &tail, arg)) { return false; }
+
+//         argc++;
+//     }
+
+//     // Optional arguments
+//     //
+//     while (argc < cmd->max_arity)
+//     {
+//         if (!parser->cur || ends_expression(parser->cur)) { break; }
+
+//         // Variadic commands stop when another command starts.
+//         //
+//         if (cmd->max_arity == COMMAND_ARITY_VARIADIC &&
+//             parser->cur->type == ATOM_TYPE_COMMAND)
+//         {
+//             break;
+//         }
+
+//         atom_t *arg = parse_expression(parser, 0);
+
+//         if (!arg) { break; }    // while (argc < cmd->max_arity)
+
+//         if (!append_command_arg(parser, atom, &tail, arg)) { return false; }
+
+//         argc++;
+//     }
+
+//     return true;
+// }
 
 
 PRIVATE bool is_list_sep(const atom_t *a)
@@ -263,10 +353,13 @@ PRIVATE atom_t *nud_atom(parser_t *parser, atom_t *atom)
         {
             const command_t* cmd = atom->data.call.cmd;
 
+            if (!cmd) { return POST_ERROR("Command atom has NULL command pointer"); }
+
             atom->data.call.args = NULL;
             atom->flags          = ATOM_FLAG_NONE;      // no longer a "pointer to a value" atom
 
-            if (!command_args(parser, atom, cmd)) { return NULL; }
+            if (cmd->arg_parser) { if (!cmd->arg_parser(parser, atom, cmd)) { return NULL; } }
+            else                 { if (!command_args(parser, atom, cmd)) { return NULL; } }
 
             return atom;
         }

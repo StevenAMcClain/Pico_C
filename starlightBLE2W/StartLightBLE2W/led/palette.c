@@ -182,14 +182,15 @@ palette_t palette_slice(palette_t p, uint32_t start, uint32_t count) {
 
 static const color_t default_colors[PAL_DEFAULT_COUNT] = {
     [PAL_BLACK]   = RGB(0, 0, 0),
-    [PAL_RED]     = RGB(1, 0, 0),
-    [PAL_GREEN]   = RGB(0, 1, 0),
-    [PAL_YELLOW]  = RGB(1, 1, 0),
-    [PAL_BLUE]    = RGB(0, 0, 1),
-    [PAL_MAGENTA] = RGB(1, 0, 1),
-    [PAL_CYAN]    = RGB(0, 1, 1),
-    [PAL_WHITE]   = RGB(1, 1, 1),
+    [PAL_RED]     = RGB(0.05, 0, 0),
+    [PAL_GREEN]   = RGB(0, 0.05, 0),
+    [PAL_YELLOW]  = RGB(0.05, 0.05, 0),
+    [PAL_BLUE]    = RGB(0, 0, 0.05),
+    [PAL_MAGENTA] = RGB(0.05, 0, 0.05),
+    [PAL_CYAN]    = RGB(0, 0.05, 0.05),
+    [PAL_WHITE]   = RGB(0.05, 0.05, 0.05),
 };
+
 
 #undef RGB
 

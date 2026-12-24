@@ -224,9 +224,10 @@ PRIVATE bool Att_Var_Set(struct variable* var, const atom_t* value)
 
             if (Atom_To_String(value, buffer, sizeof(buffer), &value_str))
             {
-                printf("ATT_STRIP write not implemented for '%s'!\n", att->name);
-
-                if (!device_write(att->type, att, (uint8_t*)value_str, strlen(value_str))) { return POST_ERROR("Device write failed for '%s'!", att->name); }
+                if (!device_write(att->type, att, (uint8_t*)value_str, strlen(value_str))) 
+                { 
+                    return POST_ERROR("Device write failed for '%s'!", att->name); 
+                }
             }
             else { return POST_ERROR("Invalid value for '%s'!", att->name); }
         }

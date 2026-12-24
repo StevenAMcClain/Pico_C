@@ -17,107 +17,6 @@
 #include "error.h"
 
 
-// Allocate a new (zeroed, UNDEFINED) atom on the eval heap.
-//
-PUBLIC atom_t* Atom_New(context_t* context)
-{
-    atom_t* atom = Balloc(context->heap, sizeof(atom_t));
-
-    if (!atom) { return POST_ERROR("Out of memory (eval atom)"); }
-
-    Atom_Zap(atom);
-
-    return atom;
-}
-
-
-PRIVATE bool atom_copy_list(context_t* context, atom_t* dst, const atom_t* src, bool persistent)
-{
-    atom_t* head = NULL;
-    atom_t* tail = NULL;
-
-    for (const atom_t* item = src->data.ptr; item; item = RLINK_NEXT(item))
-    {
-        atom_t* copy;
-
-        if (persistent)
-        {
-            if (!PSRAM_Balloc) { return POST_ERROR("Atom_Copy: PSRAM allocator unavailable"); }
-
-            copy = Balloc(PSRAM_Balloc, sizeof(atom_t));
-        }
-        else { copy = Atom_New(context); }
-
-        if (!copy) { return POST_ERROR("Atom_Copy: Out of memory copying list"); }
-
-        if (!Atom_Copy(context, copy, item, persistent)) { return false; }
-
-        // Build the new relative linked list.
-        //
-        if (tail) { tail->next = PTR_RLINK(tail, copy); }
-        else      { head = copy; }
-
-        tail = copy;
-    }
-
-    dst->data.ptr = head;
-
-    return true;
-}
-
-
-PUBLIC bool Atom_Copy(context_t* context, atom_t* dst, const atom_t* src, bool persistent)
-{
-    if (!dst || !src || (!persistent && !context))
-    {
-        POST_ERROR("Atom_Copy: Invalid argument");
-        return false;
-    }
-
-    // Copy the basic atom contents.
-    Atom_Shallow_Copy(dst, src);
-
-    // A copied atom must not inherit its source list linkage.
-    dst->next = 0;
-
-    switch (src->type)
-    {
-        case ATOM_TYPE_RSTRING:
-        {
-            const char* str = RLINK_PTR(src, src->data.rptr);
-
-            if (persistent)
-            {
-                if (!PSRAM_Balloc) { return POST_ERROR("Atom_Copy: PSRAM allocator unavailable"); }
-
-                size_t len = strlen(str) + 1;
-                char* copy = Balloc(PSRAM_Balloc, len);
-
-                if (!copy) { return POST_ERROR("Atom_Copy: Out of memory copying string"); }
-
-                memcpy(copy, str, len);
-
-                dst->type = ATOM_TYPE_STRING;
-                dst->flags = ATOM_FLAG_NONE;
-                dst->data.ptr = copy;
-            }
-            else { dst->data.rptr = PTR_RLINK(dst, str); }     // Recalculate the relative offset for the new atom.
-
-            break;
-        }
-        case ATOM_TYPE_LIST:
-        {
-            // The list must have independent atom nodes.
-            dst->data.ptr = NULL;
-
-            return atom_copy_list(context, dst, src, persistent);
-        }
-        default: { break; }       // Other atom types can retain their existing value/pointer.
-    }
-    return true;
-}
-
-
 // Dereference variables to their value atom.  Commands are not evaluated here.
 // Plain (non-pointer) snapshot of a value atom; reads a live variable once.
 //
@@ -398,15 +297,6 @@ PRIVATE const atom_t* eval_unary(context_t* context, operator_t op, const atom_t
 // involving a FLOAT, and any integer result that can't be represented in
 // int64_t, uses the FLOAT_TYPE path.
 //
-PRIVATE bool is_integer_atom(const atom_t* a)
-{
-    switch (a->type)
-    {
-        case ATOM_TYPE_BOOL: case ATOM_TYPE_BYTE:
-        case ATOM_TYPE_INT:  case ATOM_TYPE_UINT:   { return true; }
-        default:                                    { return false; }
-    }
-}
 
 
 PRIVATE const atom_t* eval_binary(context_t* context, operator_t op, const atom_t* lhs, const atom_t* rhs)
@@ -416,7 +306,7 @@ PRIVATE const atom_t* eval_binary(context_t* context, operator_t op, const atom_
         case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV:        // Arithmetic
         {
             // ---- Integer path: exact 64-bit math ----
-            if (is_integer_atom(lhs) && is_integer_atom(rhs))
+            if (Atom_Is_Integer(lhs) && Atom_Is_Integer(rhs))
             {
                 int64_t li, ri, res;
 
@@ -505,7 +395,7 @@ PRIVATE const atom_t* eval_binary(context_t* context, operator_t op, const atom_
         {
             bool b = false;
 
-            if (is_integer_atom(lhs) && is_integer_atom(rhs))       // exact integer compare
+            if (Atom_Is_Integer(lhs) && Atom_Is_Integer(rhs))       // exact integer compare
             {
                 int64_t li, ri;
 
