@@ -1,4 +1,3 @@
-
 // File: variables.c
 
 #include "common.h"
@@ -6,6 +5,9 @@
 
 #include <stdio.h>
 #include <string.h>
+
+#include "pico/multicore.h"
+#include "pico/critical_section.h"
 
 #include "balloc.h"
 #include "conn.h"
@@ -23,6 +25,19 @@ PRIVATE variable_t* variables = NULL;
 PRIVATE size_t variable_count = 0;
 
 PRIVATE hash_table_t* hashtab = NULL;
+
+// Each RP2350 core has its own nested dependency-tracking owner. This avoids
+// sharing evaluation state between the two cores while allowing computed
+// variables to evaluate other computed variables recursively.
+PRIVATE variable_t* reactive_owner[2] = { NULL, NULL };
+PRIVATE critical_section_t reactive_lock;
+PRIVATE uint32_t reactive_revision = 0;
+
+PRIVATE unsigned reactive_core(void)
+{
+    unsigned core = get_core_num();
+    return core < 2u ? core : 0u;
+}
 
 
 // -----------------------------------------------------------------------------
@@ -56,6 +71,7 @@ PRIVATE variable_t* new_variable(const char* name, atom_type_t type)
 
     var->name = copy;
     var->atom.type = type;
+    var->index = (uint16_t)variable_count;
 
     ++variable_count;
 
@@ -69,9 +85,13 @@ PRIVATE variable_t* new_variable(const char* name, atom_type_t type)
 
 PUBLIC void Var_Initialize(void)
 {
+    critical_section_init(&reactive_lock);
+    reactive_revision = 0;
+
     variable_count = 0;
     variables = NULL;
     hashtab = NULL;
+    reactive_owner[0] = reactive_owner[1] = NULL;
 
     if (!PSRAM_Balloc)
     {
@@ -190,6 +210,263 @@ PRIVATE bool atom_pointer_store_through(const atom_t* dst, const atom_t* src)
 
 
 // -----------------------------------------------------------------------------
+// Reactive dependency graph
+// -----------------------------------------------------------------------------
+
+PRIVATE bool dep_test(const uint32_t* bits, unsigned index)
+{
+    return (bits[index >> 5] & (UINT32_C(1) << (index & 31u))) != 0;
+}
+
+PRIVATE void dep_set(uint32_t* bits, unsigned index)
+{
+    bits[index >> 5] |= UINT32_C(1) << (index & 31u);
+}
+
+PRIVATE void dep_clear(uint32_t* bits, unsigned index)
+{
+    bits[index >> 5] &= ~(UINT32_C(1) << (index & 31u));
+}
+
+PRIVATE void dep_zero(uint32_t* bits)
+{
+    memset(bits, 0, sizeof(uint32_t) * VAR_DEP_WORDS);
+}
+
+
+// Mark every transitive computed dependent dirty. No expression is evaluated
+// here: evaluation is deferred until the value is read.
+PRIVATE void Var_Invalidate_Dependents(variable_t* source, bool source_changed)
+{
+    if (!source || !variables) return;
+
+    critical_section_enter_blocking(&reactive_lock);
+    if (source_changed) ++reactive_revision;
+
+    uint8_t queue[MAX_VARIABLES];
+    bool visited[MAX_VARIABLES] = { false };
+    size_t head = 0, tail = 0;
+
+    queue[tail++] = (uint8_t)source->index;
+    visited[source->index] = true;
+
+    while (head < tail)
+    {
+        variable_t* current = &variables[queue[head++]];
+
+        for (unsigned i = 0; i < variable_count; ++i)
+        {
+            if (!dep_test(current->dependents, i) || visited[i]) continue;
+
+            visited[i] = true;
+
+            variable_t* dependent = &variables[i];
+            if (dependent->is_computed) dependent->is_dirty = true;
+
+            if (tail < MAX_VARIABLES) queue[tail++] = (uint8_t)i;
+        }
+    }
+
+    critical_section_exit(&reactive_lock);
+}
+
+
+// Record that the currently evaluated computed variable read 'dependency'.
+PRIVATE void Var_Record_Dependency(variable_t* dependency)
+{
+    variable_t* owner = reactive_owner[reactive_core()];
+
+    if (!owner || !dependency) return;
+
+    critical_section_enter_blocking(&reactive_lock);
+    dep_set(owner->pending_dependencies, dependency->index);
+    critical_section_exit(&reactive_lock);
+}
+
+
+// Replace a computed variable's dependency edges after a successful eval.
+PRIVATE void Var_Commit_Dependencies(variable_t* var)
+{
+    for (unsigned i = 0; i < variable_count; ++i)
+    {
+        if (dep_test(var->dependencies, i))
+        {
+            dep_clear(variables[i].dependents, var->index);
+        }
+    }
+
+    memcpy(var->dependencies, var->pending_dependencies,
+           sizeof(var->dependencies));
+
+    for (unsigned i = 0; i < variable_count; ++i)
+    {
+        if (dep_test(var->dependencies, i))
+        {
+            dep_set(variables[i].dependents, var->index);
+        }
+    }
+
+    dep_zero(var->pending_dependencies);
+}
+
+
+PUBLIC const atom_t* Var_Read(context_t* context, variable_t* var)
+{
+    if (!context || !var) return NULL;
+
+    Var_Record_Dependency(var);
+
+    if (var->is_computed)
+    {
+        critical_section_enter_blocking(&reactive_lock);
+
+        if (var->is_evaluating)
+        {
+            critical_section_exit(&reactive_lock);
+            return POST_ERROR("Circular or concurrent evaluation of computed variable '%s'!", var->name);
+        }
+
+        bool needs_eval = var->is_dirty;
+        uint32_t start_revision = reactive_revision;
+        if (needs_eval) var->is_evaluating = true;
+
+        critical_section_exit(&reactive_lock);
+
+        if (needs_eval)
+        {
+            dep_zero(var->pending_dependencies);
+
+            unsigned core = reactive_core();
+            variable_t* previous_owner = reactive_owner[core];
+            reactive_owner[core] = var;
+
+            uint32_t error_serial = Error_Serial;
+            const atom_t* result = Eval_Expression(context, var->expression);
+
+            reactive_owner[core] = previous_owner;
+
+            if (!result || Error_Serial != error_serial)
+            {
+                critical_section_enter_blocking(&reactive_lock);
+                var->is_evaluating = false;
+                dep_zero(var->pending_dependencies);
+                critical_section_exit(&reactive_lock);
+                return NULL;
+            }
+
+            atom_t updated;
+            if (!Atom_Copy(context, &updated, result, true))
+            {
+                critical_section_enter_blocking(&reactive_lock);
+                var->is_evaluating = false;
+                dep_zero(var->pending_dependencies);
+                critical_section_exit(&reactive_lock);
+                return NULL;
+            }
+
+            updated.next = 0;
+            updated.flags |= ATOM_FLAG_IS_READONLY;
+
+            critical_section_enter_blocking(&reactive_lock);
+
+            bool changed = !Atom_Equals(&var->atom, &updated);
+
+            Var_Commit_Dependencies(var);
+            var->atom = updated;
+
+            // If an ordinary source changed while this expression was being
+            // evaluated, leave the cache dirty so the next read retries.
+            var->is_dirty = (reactive_revision != start_revision);
+            var->is_evaluating = false;
+
+            critical_section_exit(&reactive_lock);
+
+            if (changed)
+            {
+                Var_Invalidate_Dependents(var, false);
+                Var_Notify(var);
+            }
+        }
+
+        return &var->atom;
+    }
+
+    if (var->get_function)
+    {
+        atom_t before = var->atom;
+        var->get_function(var);
+
+        if (var->atom.type != ATOM_TYPE_ATT_VALUE &&
+            !Atom_Equals(&before, &var->atom))
+        {
+            Var_Invalidate_Dependents(var, true);
+        }
+    }
+
+    return &var->atom;
+}
+
+
+// Recompute dirty computed variables that have active watches.
+//
+// Reading a watched variable also recursively evaluates any dirty
+// computed dependencies. Var_Read() sends notifications only when
+// the computed value actually changes.
+PUBLIC void Var_Refresh_Watched(context_t* context)
+{
+    if (!context) return;
+
+    for (size_t i = 0; i < variable_count; ++i)
+    {
+        variable_t* var = &variables[i];
+
+        if (!var->is_computed) continue;
+        if (!var->watch_mask) continue;
+        if (!var->is_dirty) continue;
+
+        // Var_Read performs the recomputation and notification.
+        (void)Var_Read(context, var);
+    }
+}
+
+
+PUBLIC variable_t* Var_DefineComputed(const char* name, const atom_t* expression)
+{
+    if (!variables || !hashtab || !name || !*name || !expression ||
+        expression->type == ATOM_TYPE_UNDEFINED)
+    {
+        return POST_ERROR("Invalid computed-variable definition!");
+    }
+
+    if (Hash__Lookup(hashtab, name, false) != 0)
+    {
+        return POST_ERROR("Variable '%s' is already registered!", name);
+    }
+
+    atom_t* saved_expression = Atom_Clone_Persistent(expression);
+    if (!saved_expression) return NULL;
+
+    NAME hash = Hash__Lookup(hashtab, name, true);
+    if (hash == 0) return POST_ERROR("Failed to register computed variable '%s'!", name);
+
+    variable_t* var = new_variable(name, ATOM_TYPE_UNDEFINED);
+    if (!var)
+    {
+        Hash__Remove(hashtab, hash);
+        return POST_ERROR("Failed to allocate computed variable '%s'!", name);
+    }
+
+    var->is_computed = true;
+    var->is_dirty = true;
+    var->expression = saved_expression;
+    var->atom.flags = ATOM_FLAG_IS_READONLY;
+
+    Hash__Set_Value(hashtab, hash, var);
+    return var;
+}
+
+
+// -----------------------------------------------------------------------------
 // Variable value operations
 // -----------------------------------------------------------------------------
 
@@ -199,15 +476,19 @@ PUBLIC bool Var_SetValue(variable_t* var, const atom_t* value)
 
     if (var->atom.flags & ATOM_FLAG_IS_READONLY) { return false; }
 
-    // ATT registry entries are not ordinary variables.
-    if (var->atom.type == ATOM_TYPE_ATT_VALUE)
-    {
-        return POST_ERROR("Cannot assign directly to ATT value '%s'!", var->name);
-    }
-
+    // External variables must be written through their registered setter.
+    // This includes ATT_VALUE entries: their atom stores an ATT handle, not
+    // the characteristic's current value.  Check the callback before the
+    // ATOM_TYPE_ATT_VALUE fallback rejection below.
     if (var->set_function)
     {
         return var->set_function(var, value);
+    }
+
+    // An ATT registry entry without a setter is read-only.
+    if (var->atom.type == ATOM_TYPE_ATT_VALUE)
+    {
+        return POST_ERROR("ATT value '%s' has no write handler!", var->name);
     }
 
     if (var->atom.flags & ATOM_FLAG_IS_POINTER)
@@ -217,7 +498,7 @@ PUBLIC bool Var_SetValue(variable_t* var, const atom_t* value)
 
     atom_t updated;
 
-    Atom_Copy(NULL, &updated, value, true);
+    if (!Atom_Copy(NULL, &updated, value, true)) return false;
 
     updated.next = 0;
 
@@ -344,6 +625,7 @@ PUBLIC bool Var_Update(variable_t* var, const atom_t* value)
 
     if (!Var_SetValue(var, value)) { return false; }
 
+    Var_Invalidate_Dependents(var, true);
     Var_Notify(var);
 
     return true;
@@ -460,23 +742,28 @@ PUBLIC variable_t* Var_Set(const char* name, atom_t* value)
 }
 
 
-PUBLIC variable_t* Var_Get(const char* name)
+PUBLIC variable_t* Var_Find(const char* name)
 {
-    if (!hashtab || !name || !*name) { return NULL; }
+    if (!hashtab || !name || !*name) return NULL;
 
     NAME hash = Hash__Lookup(hashtab, name, false);
-
-    if (hash == 0) { return NULL; }
+    if (hash == 0) return NULL;
 
     variable_t* var = Hash__Get_Value(hashtab, hash);
-
-    if (!var) { return POST_ERROR("Name '%s' found in hash table but no variable associated!", name); }
-
-    if (var->get_function)
+    if (!var)
     {
-        var->get_function(var);
+        POST_ERROR("Name '%s' found in hash table but no variable associated!", name);
+        return NULL;
     }
 
+    return var;
+}
+
+
+PUBLIC variable_t* Var_Get(const char* name)
+{
+    variable_t* var = Var_Find(name);
+    if (var && var->get_function) var->get_function(var);
     return var;
 }
 
@@ -561,3 +848,4 @@ PUBLIC void Dump_Variables(char** buffp, size_t* buffsizep, const char* glob)
 
 
 // End of file: variables.c
+

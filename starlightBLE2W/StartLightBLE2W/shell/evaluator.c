@@ -65,18 +65,25 @@ PRIVATE const atom_t* eval_resolve_atom(context_t* context, const atom_t* atom)
 
     if (atom->type == ATOM_TYPE_WORD)              // e.g. "x = 1; x + 1"
     {
-        variable_t* var = Var_Get(atom->data.word);
+        // Lookup must not invoke get_function while merely resolving a name.
+        variable_t* var = Var_Find(atom->data.word);
 
-        if (var) return eval_value(context, &var->atom);
+        if (var)
+        {
+            const atom_t* value = Var_Read(context, var);
+            return value ? eval_value(context, value) : NULL;
+        }
     }
     else if (atom->type == ATOM_TYPE_VARIABLE)
     {
-        variable_t *var = (variable_t *)atom->data.ptr;
+        variable_t* var = (variable_t*)atom->data.ptr;
 
         if (!var) { return POST_ERROR("Variable is NULL"); }
 
-        return eval_value(context, &var->atom);
+        const atom_t* value = Var_Read(context, var);
+        return value ? eval_value(context, value) : NULL;
     }
+
     return atom;
 }
 
@@ -509,7 +516,7 @@ PRIVATE const atom_t* eval_assign(context_t* context, const atom_t* atom)
     else if (target->type == ATOM_TYPE_WORD)
     {
         name = target->data.word;
-        var = Var_Get(name);        // "x = 1; x = 2": the 2nd x was lexed as a WORD
+        var = Var_Find(name);       // "x = 1; x = 2": the 2nd x was lexed as a WORD
     }
     else { return POST_ERROR("Assignment requires variable lhs!"); }
 
@@ -526,7 +533,8 @@ PRIVATE const atom_t* eval_assign(context_t* context, const atom_t* atom)
     {
         if (!var) { return POST_ERROR("Compound assignment to undefined variable '%s'!", name); }
 
-        const atom_t* cur = eval_value(context, &var->atom);
+        const atom_t* current = Var_Read(context, var);
+        const atom_t* cur = current ? eval_value(context, current) : NULL;
 
         if (!cur) { return NULL; }
 
@@ -553,7 +561,10 @@ PRIVATE const atom_t* eval_assign(context_t* context, const atom_t* atom)
 
     variable_t* result = Var_Set(name, &value);
 
-    if (!result) return NULL;               // Var_Set already posted the reason
+    if (!result) return NULL;
+
+    // Recompute watched computed variables affected by this update.
+    Var_Refresh_Watched(context);
 
     return eval_value(context, &result->atom);
 }
@@ -668,6 +679,48 @@ PRIVATE const atom_t* eval_cmd(context_t* context, const atom_t* atom)
 }
 
 
+PRIVATE const atom_t* eval_define(context_t* context, const atom_t* atom)
+{
+    const atom_expr_t* expr = &atom->data.expr;
+
+    if (!expr->lhs || !expr->rhs)
+        return POST_ERROR("Computed definition requires a name and expression!");
+
+    const char* name = NULL;
+
+    if (expr->lhs->type == ATOM_TYPE_WORD)
+    {
+        name = expr->lhs->data.word;
+    }
+    else if (expr->lhs->type == ATOM_TYPE_VARIABLE)
+    {
+        variable_t* var = expr->lhs->data.ptr;
+        if (var) name = var->name;
+    }
+
+    if (!name || !*name)
+        return POST_ERROR("Invalid computed variable name!");
+
+    variable_t* var = Var_DefineComputed(name, expr->rhs);
+
+    if (!var) return NULL;
+
+    // Evaluate immediately to establish the initial value and
+    // register the expression's dependency edges.
+    if (!Var_Read(context, var)) return NULL;
+
+    // Return true to indicate successful definition.
+    atom_t* result = Atom_New(context);
+
+    if (!result) return NULL;
+
+    result->type = ATOM_TYPE_BOOL;
+    result->data.i = 1;
+
+    return result;
+}
+
+
 // -----------------------------------------------------------------------------
 // Core expression evaluator
 // -----------------------------------------------------------------------------
@@ -678,6 +731,8 @@ PRIVATE const atom_t* eval_expr(context_t* context, const atom_t* atom)
     const atom_expr_t* expr = &atom->data.expr;
 
     operator_t op = expr->op;
+
+    if (op == OP_DEFINE)               { return eval_define(context, atom); }
 
     if (Is_Assignment_Op(op))          { return eval_assign(context, atom); }
 

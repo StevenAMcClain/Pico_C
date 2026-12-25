@@ -12,6 +12,7 @@ typedef enum
     CMD_CODE_CHAR,        // Convert to character.
     CMD_CODE_CHECK,       // Calculate config file checksum.
     CMD_CODE_CONFIG,      // Dump out config file.
+    CMD_CODE_DEFINED,     // Check for variable defined.
     CMD_CODE_HELP,        // Dump out a list of commands.
     CMD_CODE_HEX,         // Convert int to hex.
     CMD_CODE_IF,          // Test expression.
@@ -26,6 +27,7 @@ typedef enum
     CMD_CODE_TEST,        // Run a test  (expected) (expression) return True if match.
     CMD_CODE_TYPE,        // Show the type of a value.
     CMD_CODE_WATCH,       // Set or clear watch on vars.
+    CMD_CODE_WHEN,        // Execute an action when a predicate becomes true.
 
 } ALT_CMD_CODE;
 

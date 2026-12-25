@@ -3,9 +3,11 @@
 #ifndef ATOM_H
 #define ATOM_H
 
+#include <float.h>
 #include <math.h>
-#include "common.h"
 
+#include "common.h"
+#include "context.h"
 #include "operator.h"
 
 //--------------------------------------
@@ -20,7 +22,12 @@ typedef uint32_t INT_TYPE;
 
 #define USE_EPSILON_FLOAT_COMPARE
 #ifdef USE_EPSILON_FLOAT_COMPARE
-#define FLOAT_COMPARE(a,b) (fabs((a) - (b)) < 0.000001)
+// Relative tolerance, with a small absolute floor for values near zero.
+static inline bool float_nearly_equal(float a, float b)
+{
+    return fabsf(a - b) <= fmaxf(1e-9f, 4.0f * FLT_EPSILON * fmaxf(fabsf(a), fabsf(b)));
+}
+#define FLOAT_COMPARE(a,b) float_nearly_equal((a), (b))
 #else
 #define FLOAT_COMPARE(a,b) ((a) == (b))
 #endif
@@ -143,12 +150,18 @@ static inline bool Atom_Bool_Value(const atom_t* atom)
     return atom->data.i != 0;
 }
 
-extern void Atom_Zap(atom_t* atom);
+//--------------------------------------------------------------------------------
+extern atom_t* Atom_New(context_t* context);
+extern bool    Atom_Copy(context_t* context, atom_t* dst, const atom_t* src, bool persistent);
+extern atom_t* Atom_Clone_Persistent(const atom_t* src);
+extern void    Atom_Shallow_Copy(atom_t* dest, const atom_t* src);
+extern void    Atom_Zap(atom_t* atom);
 
-extern void Atom_Shallow_Copy(atom_t* dest, const atom_t* src);
+//--------------------------------------------------------------------------------
 
 extern void Atom_Promote_List(atom_t* atom);
 
+extern bool Atom_Is_Integer(const atom_t* atom);
 extern bool Atom_Is_Number(const atom_t* atom);
 extern bool Atom_Equals(const atom_t* a, const atom_t* b);
 

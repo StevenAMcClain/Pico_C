@@ -20,6 +20,9 @@ typedef struct parser
 
 extern atom_t* Expr_List_Build(context_t* context, atom_t* first_atom);
 
+// Public helpers for custom command argument parsers.
+extern atom_t* Parser_Parse_Expression(parser_t* parser, int rbp);
+extern void Parser_Next(parser_t* parser);
 
 #endif // PARSER_H
 

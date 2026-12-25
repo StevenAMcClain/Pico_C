@@ -68,6 +68,7 @@ typedef enum operator
     OP_OR_ASSIGN,
     OP_MOD_ASSIGN,
 
+    OP_DEFINE,       // :=
     OP_LIST,        // Comma operator (lowest precedence)
     OP_MAX
 } operator_t;

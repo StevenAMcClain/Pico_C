@@ -34,6 +34,220 @@ PUBLIC void Atom_Shallow_Copy(atom_t* dest, const atom_t* src)
 }
 
 
+// Allocate a new (zeroed, UNDEFINED) atom on the eval heap.
+//
+PUBLIC atom_t* Atom_New(context_t* context)
+{
+    atom_t* atom = Balloc(context->heap, sizeof(atom_t));
+
+    if (!atom) { return POST_ERROR("Out of memory (eval atom)"); }
+
+    Atom_Zap(atom);
+
+    return atom;
+}
+
+
+PRIVATE bool atom_copy_list(context_t* context, atom_t* dst, const atom_t* src, bool persistent)
+{
+    atom_t* head = NULL;
+    atom_t* tail = NULL;
+
+    for (const atom_t* item = src->data.ptr; item; item = RLINK_NEXT(item))
+    {
+        atom_t* copy;
+
+        if (persistent)
+        {
+            if (!PSRAM_Balloc) { return POST_ERROR("Atom_Copy: PSRAM allocator unavailable"); }
+
+            copy = Balloc(PSRAM_Balloc, sizeof(atom_t));
+        }
+        else { copy = Atom_New(context); }
+
+        if (!copy) { return POST_ERROR("Atom_Copy: Out of memory copying list"); }
+
+        if (!Atom_Copy(context, copy, item, persistent)) { return false; }
+
+        // Build the new relative linked list.
+        //
+        if (tail) { tail->next = PTR_RLINK(tail, copy); }
+        else      { head = copy; }
+
+        tail = copy;
+    }
+
+    dst->data.ptr = head;
+
+    return true;
+}
+
+
+PUBLIC bool Atom_Copy(context_t* context, atom_t* dst, const atom_t* src, bool persistent)
+{
+    if (!dst || !src || (!persistent && !context))
+    {
+        POST_ERROR("Atom_Copy: Invalid argument");
+        return false;
+    }
+
+    // Copy the basic atom contents.
+    Atom_Shallow_Copy(dst, src);
+
+    // A copied atom must not inherit its source list linkage.
+    dst->next = 0;
+
+    switch (src->type)
+    {
+        case ATOM_TYPE_RSTRING:
+        {
+            const char* str = RLINK_PTR(src, src->data.rptr);
+
+            if (persistent)
+            {
+                if (!PSRAM_Balloc) { return POST_ERROR("Atom_Copy: PSRAM allocator unavailable"); }
+
+                size_t len = strlen(str) + 1;
+                char* copy = Balloc(PSRAM_Balloc, len);
+
+                if (!copy) { return POST_ERROR("Atom_Copy: Out of memory copying string"); }
+
+                memcpy(copy, str, len);
+
+                dst->type = ATOM_TYPE_STRING;
+                dst->flags = ATOM_FLAG_NONE;
+                dst->data.ptr = copy;
+            }
+            else { dst->data.rptr = PTR_RLINK(dst, str); }     // Recalculate the relative offset for the new atom.
+
+            break;
+        }
+        case ATOM_TYPE_LIST:
+        {
+            // The list must have independent atom nodes.
+            dst->data.ptr = NULL;
+
+            return atom_copy_list(context, dst, src, persistent);
+        }
+        default: { break; }       // Other atom types can retain their existing value/pointer.
+    }
+    return true;
+}
+
+
+
+// Copy a parsed expression tree into persistent PSRAM storage.
+//
+// Unlike Atom_Copy(), this routine recursively copies EXPRESSION and LIST
+// nodes. It intentionally rejects command-call nodes: a computed variable
+// must not retain parser-heap command argument pointers or silently execute
+// side-effecting commands during reactive evaluation.
+PRIVATE atom_t* atom_clone_persistent(const atom_t* src)
+{
+    if (!src) return NULL;
+
+    if (src->type == ATOM_TYPE_COMMAND ||
+        src->type == ATOM_TYPE_KEYWORD ||
+        src->type == ATOM_TYPE_SYMBOL ||
+        src->type == ATOM_TYPE_ATOM ||
+        src->type == ATOM_TYPE_ATT_VALUE)
+    {
+        POST_ERROR("Unsupported atom type in computed expression: %d", src->type);
+        return NULL;
+    }
+
+    atom_t* dst = Balloc(PSRAM_Balloc, sizeof(*dst));
+    if (!dst)
+    {
+        POST_ERROR("Out of PSRAM copying computed expression");
+        return NULL;
+    }
+
+    Atom_Zap(dst);
+    dst->type = src->type;
+    dst->flags = src->flags;
+
+    if (src->type == ATOM_TYPE_EXPRESSION)
+    {
+        if (Is_Assignment_Op(src->data.expr.op))
+        {
+            POST_ERROR("Assignments are not allowed in computed expressions");
+            return NULL;
+        }
+
+        dst->data.expr.op = src->data.expr.op;
+
+        if (src->data.expr.lhs)
+        {
+            dst->data.expr.lhs = atom_clone_persistent(src->data.expr.lhs);
+            if (!dst->data.expr.lhs) return NULL;
+        }
+
+        if (src->data.expr.rhs)
+        {
+            dst->data.expr.rhs = atom_clone_persistent(src->data.expr.rhs);
+            if (!dst->data.expr.rhs) return NULL;
+        }
+        return dst;
+    }
+
+    if (src->type == ATOM_TYPE_LIST)
+    {
+        const atom_t* item = src->data.list.head;
+        atom_t* tail = NULL;
+
+        while (item)
+        {
+            atom_t* copy = atom_clone_persistent(item);
+            if (!copy) return NULL;
+
+            if (tail) tail->next = PTR_RLINK(tail, copy);
+            else      dst->data.list.head = copy;
+
+            tail = copy;
+            item = RLINK_NEXT(item);
+        }
+        return dst;
+    }
+
+    // Persistent STRING atoms must own their character storage too.
+    if (src->type == ATOM_TYPE_STRING)
+    {
+        const char* str = (const char*)src->data.ptr;
+        if (!str) return dst;
+
+        size_t len = strlen(str) + 1;
+        char* copy = Balloc(PSRAM_Balloc, len);
+        if (!copy)
+        {
+            POST_ERROR("Out of PSRAM copying computed string");
+            return NULL;
+        }
+
+        memcpy(copy, str, len);
+        dst->data.ptr = copy;
+        return dst;
+    }
+
+    // Leaf atoms: Atom_Copy handles relative strings and inline words.
+    if (!Atom_Copy(NULL, dst, src, true)) return NULL;
+    dst->next = 0;
+    return dst;
+}
+
+
+PUBLIC atom_t* Atom_Clone_Persistent(const atom_t* src)
+{
+    if (!PSRAM_Balloc)
+    {
+        POST_ERROR("PSRAM allocator unavailable");
+        return NULL;
+    }
+
+    return atom_clone_persistent(src);
+}
+
+
 // ============================================================================
 //  SAFE CHECKERS + CONVERTERS
 // ============================================================================
@@ -206,8 +420,15 @@ PRIVATE bool convert_float(const char* s, FLOAT_TYPE* out)
         return POST_ERROR("float literal out of range!");
     }
 
-    *out = (FLOAT_TYPE)val;
+    FLOAT_TYPE converted = (FLOAT_TYPE)val;
 
+    // A finite double can overflow when FLOAT_TYPE is narrower (typically float).
+    if (!isfinite((double)converted))
+    {
+        return POST_ERROR("float literal out of range for FLOAT_TYPE!");
+    }
+
+    *out = converted;
     return true;
 }
 
@@ -330,7 +551,7 @@ PRIVATE void process_word(atom_t* atom)
             }
             else
             {
-                variable_t* var = Var_Get(atom->data.word);
+                variable_t* var = Var_Find(atom->data.word);
 
                 if (var)
                 {
@@ -515,8 +736,18 @@ PUBLIC void Atom_Promote_List(atom_t* atom)
     }
 }
 
-
 //-----------------------------------------------------------------------------------
+PUBLIC bool Atom_Is_Integer(const atom_t* atom)
+{
+    switch (atom->type)
+    {
+        case ATOM_TYPE_BOOL: case ATOM_TYPE_BYTE:
+        case ATOM_TYPE_INT:  case ATOM_TYPE_UINT:   { return true; }
+        default:                                    { return false; }
+    }
+}
+
+
 PUBLIC bool Atom_Is_Number(const atom_t* atom)
 {
     if (!atom) { return false; }
@@ -545,7 +776,11 @@ PUBLIC bool Atom_To_Number(const atom_t* atom, FLOAT_TYPE* value)
 
     switch (atom->type)
     {
-        case ATOM_TYPE_BOOL:  { *value =             ATOM_VAL(atom, int32_t, b) ? 1 : 0;  break; }
+        case ATOM_TYPE_BOOL:
+        {
+            *value = Atom_Bool_Value(atom) ? 1.0f : 0.0f;
+            break;
+        }
         case ATOM_TYPE_INT:   { *value = (FLOAT_TYPE)ATOM_VAL(atom, int32_t,    i); break; }
         case ATOM_TYPE_UINT:  { *value = (FLOAT_TYPE)ATOM_VAL(atom, uint32_t,  ui); break; }
         case ATOM_TYPE_BYTE:  { *value = (FLOAT_TYPE)ATOM_VAL(atom, uint8_t,    b); break; }
@@ -564,7 +799,7 @@ PUBLIC bool Atom_To_Bool(const atom_t* atom, uint32_t* out)
 
     switch (atom->type)
     {
-        case ATOM_TYPE_BOOL:  { *out = ATOM_VAL(atom, int32_t,    b)  != 0;   return true; }
+        case ATOM_TYPE_BOOL:  { *out = Atom_Bool_Value(atom) ? 1u : 0u;       return true; }
         case ATOM_TYPE_INT:   { *out = ATOM_VAL(atom, int32_t,    i)  != 0;   return true; }
         case ATOM_TYPE_UINT:  { *out = ATOM_VAL(atom, uint32_t,   ui) != 0;   return true; }
         case ATOM_TYPE_BYTE:  { *out = ATOM_VAL(atom, uint8_t,    b)  != 0;   return true; }
@@ -583,7 +818,7 @@ PUBLIC bool Atom_To_U32(const atom_t* atom, uint32_t* out)
 
     switch (atom->type)
     {
-        case ATOM_TYPE_BOOL: { *out = (uint32_t)ATOM_VAL(atom,  int32_t,  b); break; }
+        case ATOM_TYPE_BOOL: { *out = Atom_Bool_Value(atom) ? 1u : 0u;        break; }
         case ATOM_TYPE_BYTE: { *out = (uint32_t)ATOM_VAL(atom,  uint8_t,  b); break; }
         case ATOM_TYPE_UINT: { *out = (uint32_t)ATOM_VAL(atom, uint32_t, ui); break; }
         case ATOM_TYPE_INT:  { *out = (uint32_t)ATOM_VAL(atom,  int32_t,  i); break; }
@@ -600,7 +835,7 @@ PUBLIC bool Atom_To_I64(const atom_t* atom, int64_t* out)
 
     switch (atom->type)
     {
-        case ATOM_TYPE_BOOL: { *out = (int64_t)ATOM_VAL(atom,  int32_t,  b); break; }
+        case ATOM_TYPE_BOOL: { *out = Atom_Bool_Value(atom) ? 1 : 0;         break; }
         case ATOM_TYPE_BYTE: { *out = (int64_t)ATOM_VAL(atom,  uint8_t,  b); break; }
         case ATOM_TYPE_UINT: { *out = (int64_t)ATOM_VAL(atom, uint32_t, ui); break; }
         case ATOM_TYPE_INT:  { *out = (int64_t)ATOM_VAL(atom,  int32_t,  i); break; }
@@ -652,10 +887,11 @@ PUBLIC bool Atom_To_String(const atom_t* atom,
     switch (atom->type)
     {
         case ATOM_TYPE_BOOL:
+        {
             n = snprintf(buffer, size, "%s",
-                         ATOM_VAL(atom, int32_t, i) ? "true" : "false");
+                        Atom_Bool_Value(atom) ? "true" : "false");
             break;
-
+        }
         case ATOM_TYPE_INT:
             n = snprintf(buffer, size, "%" PRId32,
                          ATOM_VAL(atom, int32_t, i));
@@ -705,20 +941,132 @@ PRIVATE bool atom_is_string(const atom_t* atom)
 }
 
 
+PRIVATE bool atom_to_integer(const atom_t* atom, int64_t* value)
+{
+    if (!atom || !value)
+    {
+        return false;
+    }
+
+    switch (atom->type)
+    {
+        case ATOM_TYPE_BOOL:
+            *value = Atom_Bool_Value(atom) ? 1 : 0;
+            return true;
+
+        case ATOM_TYPE_BYTE:
+            *value = ATOM_VAL(atom, uint8_t, b);
+            return true;
+
+        case ATOM_TYPE_INT:
+            *value = ATOM_VAL(atom, int32_t, i);
+            return true;
+
+        case ATOM_TYPE_UINT:
+            *value = ATOM_VAL(atom, uint32_t, ui);
+            return true;
+
+        default:
+            return false;
+    }
+}
+
+
+// Compare a FLOAT atom with an integer atom exactly.
+// No integer-to-float conversion is performed.
+PRIVATE bool atom_float_equals_integer(const atom_t* f,
+                                       const atom_t* i)
+{
+    FLOAT_TYPE fv = ATOM_VAL(f, FLOAT_TYPE, f);
+
+    if (!isfinite(fv))
+    {
+        return false;
+    }
+
+    int64_t iv;
+
+    if (!atom_to_integer(i, &iv))
+    {
+        return false;
+    }
+
+    double d = (double)fv;
+
+    // Supported integer range: INT32_MIN through UINT32_MAX.
+    if (d < (double)INT32_MIN ||
+        d > (double)UINT32_MAX)
+    {
+        return false;
+    }
+
+    // Reject fractional values.
+    if (trunc(d) != d)
+    {
+        return false;
+    }
+
+    return (int64_t)d == iv;
+}
+
+
+PRIVATE bool atom_list_equals(const atom_t* a, const atom_t* b)
+{
+    const atom_t* ai = a ? a->data.list.head : NULL;
+    const atom_t* bi = b ? b->data.list.head : NULL;
+
+    while (ai && bi)
+    {
+        if (!Atom_Equals(ai, bi)) return false;
+        ai = RLINK_NEXT(ai);
+        bi = RLINK_NEXT(bi);
+    }
+
+    return ai == NULL && bi == NULL;
+}
+
+
 PUBLIC bool Atom_Equals(const atom_t* a, const atom_t* b)
 {
     if (!a || !b) { return false; }
 
     if (Atom_Is_Number(a) && Atom_Is_Number(b))
     {
-        FLOAT_TYPE av;
-        FLOAT_TYPE bv;
+        bool a_float = (a->type == ATOM_TYPE_FLOAT);
+        bool b_float = (b->type == ATOM_TYPE_FLOAT);
 
-        if (!Atom_To_Number(a, &av) ||
-            !Atom_To_Number(b, &bv))
+        // Integer vs. integer: exact.
+        if (!a_float && !b_float)
         {
-            return false;
+            int64_t av;
+            int64_t bv;
+
+            if (!atom_to_integer(a, &av) ||
+                !atom_to_integer(b, &bv))
+            {
+                return false;
+            }
+
+            return av == bv;
         }
+
+        // FLOAT vs. integer: exact.
+        if (a_float && !b_float)
+        {
+            return atom_float_equals_integer(a, b);
+        }
+
+        if (!a_float && b_float)
+        {
+            return atom_float_equals_integer(b, a);
+        }
+
+        // FLOAT vs. FLOAT: retain existing epsilon semantics.
+        FLOAT_TYPE av = ATOM_VAL(a, FLOAT_TYPE, f);
+        FLOAT_TYPE bv = ATOM_VAL(b, FLOAT_TYPE, f);
+
+        if (isnan(av) || isnan(bv)) { return false; }
+        if (isinf(av) || isinf(bv)) { return av == bv; }
 
         return FLOAT_COMPARE(av, bv);
     }
@@ -747,14 +1095,19 @@ PUBLIC bool Atom_Equals(const atom_t* a, const atom_t* b)
         case ATOM_TYPE_UNDEFINED:
             return true;
 
-        case ATOM_TYPE_BOOL: return a->data.i  == b->data.i;
+        case ATOM_TYPE_BOOL:
+        {
+            return Atom_Bool_Value(a) == Atom_Bool_Value(b);
+        }
         case ATOM_TYPE_BYTE: return a->data.b  == b->data.b;
         case ATOM_TYPE_INT:  return a->data.i  == b->data.i;
         case ATOM_TYPE_UINT: return a->data.ui == b->data.ui;
-
         case ATOM_TYPE_FLOAT:
+        {
+            if (isnan(a->data.f) || isnan(b->data.f)) { return false; }
+            if (isinf(a->data.f) || isinf(b->data.f)) { return a->data.f == b->data.f; }
             return FLOAT_COMPARE(a->data.f, b->data.f);
-
+        }
         case ATOM_TYPE_WORD:
             as = (char*)a->data.word;
             bs = (char*)b->data.word;
@@ -784,10 +1137,12 @@ PUBLIC bool Atom_Equals(const atom_t* a, const atom_t* b)
 
         case ATOM_TYPE_ATOM:
         case ATOM_TYPE_VARIABLE:
-        case ATOM_TYPE_LIST:
         case ATOM_TYPE_COMMAND:
         case ATOM_TYPE_EXPRESSION:
             return a->data.ptr == b->data.ptr;
+
+        case ATOM_TYPE_LIST:
+            return atom_list_equals(a, b);
 
         default:
             return false;

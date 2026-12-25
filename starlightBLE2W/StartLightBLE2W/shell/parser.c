@@ -442,6 +442,21 @@ PRIVATE atom_t* parse_expression(parser_t* parser, int rbp)
 }
 
 
+// Public parser helpers for custom command argument parsers.
+
+PUBLIC void Parser_Next(parser_t* parser)
+{
+    if (parser) { next_atom(parser); }
+}
+
+
+PUBLIC atom_t* Parser_Parse_Expression(parser_t* parser, int rbp)
+{
+    if (!parser) { return NULL; }
+    return parse_expression(parser, rbp);
+}
+
+
 // ----------------------------
 // Entry point
 // ----------------------------

@@ -74,6 +74,7 @@ PRIVATE const op_t operators[] =
 
     // Assignment
     [OP_ASSIGN]       = {.match = "=",   .precedence = 10, .do_match = true },
+    [OP_DEFINE]       = {.match = ":=",  .precedence = 10, .do_match = true },
     [OP_ADD_ASSIGN]   = {.match = "+=",  .precedence = 10, .do_match = true },
     [OP_SUB_ASSIGN]   = {.match = "-=",  .precedence = 10, .do_match = true },
     [OP_MUL_ASSIGN]   = {.match = "*=",  .precedence = 10, .do_match = true },
@@ -130,6 +131,7 @@ PUBLIC bool Is_Assignment_Op(operator_t op)
     switch (op)
     {
         case OP_ASSIGN:
+        case OP_DEFINE:
         case OP_ADD_ASSIGN: case OP_SUB_ASSIGN: case OP_MUL_ASSIGN:
         case OP_DIV_ASSIGN: case OP_MOD_ASSIGN:
         case OP_SHL_ASSIGN: case OP_SHR_ASSIGN:
@@ -177,7 +179,7 @@ PUBLIC bool Is_Valid_Operator(const char* s)
 {
     // Multi-character operators
     static const char* const otab[] = { "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+=", "-=",
-                                        "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", /*"->" , "++", "--"*/ };
+                                        "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", ":="  /*"->" , "++", "--"*/ };
 
     // Single-char operators
     if (strlen(s) == 1) { return Is_Operator_Char(s[0]); }

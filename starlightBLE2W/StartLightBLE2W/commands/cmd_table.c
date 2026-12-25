@@ -17,6 +17,7 @@
 #include "cmd_test.h"
 #include "cmd_type.h"
 #include "cmd_watch.h"
+#include "cmd_when.h"
 
 
 PUBLIC CMD_COOKED_PROTO(do_check_command);
@@ -39,6 +40,7 @@ PRIVATE command_t cmd_list[] =
     {"CHAR",   ALT(CMD_CODE_CHAR  ), 1,  1, NIL, NIL,              false, do_char_command,    NIL,                      NIL, SIG_CHAR_STR,    HELP_CHAR_STR},
     {"CHECK",  ALT(CMD_CODE_CHECK ), 0,  0, NIL, NIL,              false, do_check_command,   NIL,                      NIL, SIG_CHECK_STR,  HELP_CHECK_STR},
     {"CONFIG", ALT(CMD_CODE_CONFIG), 1,  1, NIL, NIL,              false, do_config_command,  NIL,                      NIL, SIG_CONFIG_STR, HELP_CONFIG_STR},
+   // {"DEFINED", ALT(CMD_CODE_DEFINED), 1, 1, defined_arg_parser, NIL, true, NIL, defined_raw_command, NIL, SIG_DEFINED_STR, HELP_DEFINED_STR}, 
     {"HELP",   ALT(CMD_CODE_HELP  ), 0,  1, NIL, NIL,              false, do_help_command,    NIL,                      NIL, SIG_HELP_STR,   HELP_HELP_STR},
     {"HEX",    ALT(CMD_CODE_HEX   ), 1,  1, NIL, NIL,              false, do_hex_command,     NIL,                      NIL, SIG_HEX_STR,    HELP_HEX_STR},
     {"IF",     ALT(CMD_CODE_IF    ), 2,  3, NIL, NIL,               true,                     NIL, do_if_command,       NIL, SIG_IF_STR,     HELP_IF_STR},
@@ -52,6 +54,9 @@ PRIVATE command_t cmd_list[] =
     {"TEST",   ALT(CMD_CODE_TEST  ), 1,  2, NIL, NIL,               true,                     NIL, do_test_command,     NIL, SIG_TEST_STR,   HELP_TEST_STR},
     {"TYPE",   ALT(CMD_CODE_TYPE  ), 1,  1, NIL, NIL,              false, do_type_command,    NIL,                      NIL, SIG_TYPE_STR,   HELP_TEST_STR},
     {"WATCH",  ALT(CMD_CODE_WATCH ), 0,  2, NIL, NIL,               true,                     NIL, do_watch_command,    NIL, SIG_WATCH_STR,  HELP_WATCH_STR},
+    {"WHEN",   ALT(CMD_CODE_WHEN  ), 1, COMMAND_ARITY_VARIADIC, when_arg_parser, NIL, true, NIL, do_when_command, NIL, SIG_WHEN_STR, HELP_WHEN_STR},
+
+
 };
 
 

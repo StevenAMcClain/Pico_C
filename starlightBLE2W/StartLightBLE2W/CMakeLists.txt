@@ -95,9 +95,9 @@ add_executable(StartLightBLE2W
     commands/cmd_test.c
     commands/cmd_type.c
     commands/cmd_watch.c
+    commands/cmd_when.c
     commands/cmd_misc.c
 
-    core/atom.c
     core/BLECore.c
     core/conn.c
     core/error.c
@@ -106,8 +106,6 @@ add_executable(StartLightBLE2W
     core/nus_service.c
     core/spsc_queue.c
     core/stack_monitor.c
-    core/variables.c
-    core/watcher.c
 
     device/debug_pin.c
     device/picoflash.c
@@ -136,6 +134,7 @@ add_executable(StartLightBLE2W
     services/io_service_led.c
     services/io_service_strip.c
 
+    shell/atom.c
     shell/context.c
     shell/command.c
     shell/evaluator.c
@@ -147,6 +146,8 @@ add_executable(StartLightBLE2W
     shell/pattern_parser.c
     shell/print.c
     shell/shell.c
+    shell/variables.c
+    shell/watcher.c
     shell/var_list.c
     )
 

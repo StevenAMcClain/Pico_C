@@ -3,6 +3,7 @@
 #include "common.h"
 #include "shell.h"
 
+#include <stdalign.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -11,6 +12,7 @@
 #include <pico/stdlib.h>
 
 #include "ABLE_service.h"   // For: Att_Poll_Changes()
+#include "balloc.h"
 #include "BLECore.h"        // For: BLE_Set_Node_Name()
 #include "command.h"
 #include "error.h"
@@ -22,12 +24,18 @@
 #include "variables.h"
 #include "var_list.h"
 #include "watcher.h"
+#include "cmd_when.h"
 
 #define RESULT_BUFF_SIZE 250
 
 #define LEXER_HEAP_SIZE (16 * 1024)           // Maximum room for atom list and expression tree.
 PRIVATE lexer_h lexer = NIL;
 
+// -----------------------------------------------------------------------------
+#define WHEN_HEAP_SIZE (4 * 1024)
+
+PRIVATE alignas(max_align_t) uint8_t when_heap_mem[WHEN_HEAP_SIZE];
+PRIVATE context_t when_context;
 
 // -----------------------------------------------------------------------------
 #define TICK_INTERVAL_MS 50                 // Interval for periodic tasks in milliseconds
@@ -122,6 +130,16 @@ PRIVATE void shell_initialize()
 
     if (lexer)
     {
+        when_context.heap = Balloc_Init(when_heap_mem, sizeof when_heap_mem);
+
+        if (!when_context.heap)
+        {
+            POST_ERROR("WHEN heap initialization failed");
+            return;
+        }
+
+        When_Initialize();
+
         flash_safe_execute_core_init();  // Initialize flash access for multicore operation
 
         add_repeating_timer_ms(TICK_INTERVAL_MS, tick_timer_cb, NULL, &tick_timer);                   // Start the periodic timer tick
@@ -236,6 +254,9 @@ PUBLIC void Shell_Core(void)
 
     shell_initialize();
 
+    if (!lexer || !when_context.heap)
+        return;
+
     add_vars(lexer);
 
     while (1)
@@ -243,10 +264,11 @@ PUBLIC void Shell_Core(void)
         while (consume(shell_packet)) { }       // Drain everything queued.
 
         // Raised outside a command, so Shell_Current_Slot is CONN_NONE: output is broadcast.
-    
         if (Error_Posted())   { Error_Flush("Errors:\n"); }
 
         Att_Poll_Changes();
+
+        When_Poll(&when_context);
 
         if (Watcher_Posted()) { Watcher_Flush(); }
 
