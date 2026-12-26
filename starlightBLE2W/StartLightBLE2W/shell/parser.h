@@ -8,12 +8,14 @@
 
 #define PREC_UNARY      90      // Binds tighter than * and /.
 #define MAX_PARSE_DEPTH 16      // Recursion limit (protects the MCU stack).
+#define MAX_PARSE_OPS   32      // Binary operators per statement (limits tree height).
 
 typedef struct parser
 {
     context_t* context;  // heap, etc.
     atom_t *cur;         // current atom
     int depth;           // current recursion depth (shared by nested lists)
+    int ops;             // binary operators in this statement
 
 } parser_t;
 

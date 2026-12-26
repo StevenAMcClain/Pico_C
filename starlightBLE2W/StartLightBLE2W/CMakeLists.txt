@@ -117,6 +117,9 @@ add_executable(StartLightBLE2W
     device/ws2812.c
 
     led/palette.c
+    led/pattern_executor.c
+    led/pattern_lexer.c
+    led/pattern_parser.c
 
     lib/balloc.c
     lib/config.c
@@ -141,9 +144,6 @@ add_executable(StartLightBLE2W
     shell/lexer.c
     shell/operator.c
     shell/parser.c
-    shell/pattern_executor.c
-    shell/pattern_lexer.c
-    shell/pattern_parser.c
     shell/print.c
     shell/shell.c
     shell/variables.c

@@ -7,6 +7,8 @@
 #include <string.h>
 #include <stdio.h>
 
+#include "pico.h"
+
 #include "parser.h"
 #include "atom.h"
 #include "balloc.h"
@@ -98,7 +100,7 @@ PRIVATE atom_t* eval_from_float(context_t* context, FLOAT_TYPE val)
 
     // Exact integer that fits in INT32.
     //
-    if (val >= (FLOAT_TYPE)INT32_MIN && val <= (FLOAT_TYPE)INT32_MAX)
+    if (val >= -2147483648.0f && val < 2147483648.0f)
     {
         int32_t i = (int32_t)val;
 
@@ -112,7 +114,7 @@ PRIVATE atom_t* eval_from_float(context_t* context, FLOAT_TYPE val)
     }
     // Exact integer in 2^31 .. 2^32-1.
     //
-    else if (val > (FLOAT_TYPE)INT32_MAX && val <= (FLOAT_TYPE)UINT32_MAX)
+    else if (val >= 2147483648.0f && val < 4294967296.0f)
     {
         uint32_t u = (uint32_t)val;
 
@@ -172,6 +174,9 @@ PRIVATE atom_t *eval_bool(context_t *context, bool val)
 
 
 // -----------------------------------------------------------------------------
+#define MAX_EVAL_DEPTH 48              // Must be >= MAX_PARSE_OPS + MAX_PARSE_DEPTH.
+
+
 // Forward declaration
 // -----------------------------------------------------------------------------
 PRIVATE const atom_t* eval_expr (context_t* context, const atom_t* expr);
@@ -221,10 +226,8 @@ PRIVATE const atom_t* eval_list (context_t* context, const atom_t* atom)
 
 // Evaluate any node: plain atom, parsed command call, or expression.
 //
-PRIVATE const atom_t* eval_child(context_t* context, const atom_t* child)
+PRIVATE const atom_t* eval_node(context_t* context, const atom_t* child)
 {
-    if (!child) { return NULL; }
-
     switch (child->type)
     {
         case ATOM_TYPE_COMMAND:    { return eval_cmd         (context, child); }
@@ -232,6 +235,26 @@ PRIVATE const atom_t* eval_child(context_t* context, const atom_t* child)
         case ATOM_TYPE_LIST:       { return eval_list        (context, child); }
         default:                   { return eval_resolve_atom(context, child); }
     }
+}
+
+
+// All evaluator recursion passes through here, including computed variables.
+//
+PRIVATE const atom_t* eval_child(context_t* context, const atom_t* child)
+{
+    static unsigned depth[2];           // One counter per core.
+
+    if (!child) { return NULL; }
+
+    unsigned core = get_core_num() & 1u;
+
+    if (depth[core] >= MAX_EVAL_DEPTH) { return POST_ERROR("Expression nested too deeply!"); }
+
+    ++depth[core];
+    const atom_t* result = eval_node(context, child);
+    --depth[core];
+
+    return result;
 }
 
 
@@ -553,18 +576,21 @@ PRIVATE const atom_t* eval_assign(context_t* context, const atom_t* atom)
         return POST_ERROR("Can't assign a value of this type!");
     }
 
-    // Snapshot into a temporary; strings move to persistent storage here.
+    // Snapshot into a temporary. Var_Set() makes the one persistent copy.
     //
     atom_t value;
 
-    if (!Atom_Copy(context, &value, src, true)) return NULL;
+    if (!Atom_Copy(context, &value, src, false)) return NULL;
+
+    // The value is assigned, not the source's READONLY / POINTER attributes.
+    value.flags &= ATOM_FLAG_FORMAT_MASK;
 
     variable_t* result = Var_Set(name, &value);
 
     if (!result) return NULL;
 
     // Recompute watched computed variables affected by this update.
-    Var_Refresh_Watched(context);
+    Var_Refresh_Watched();
 
     return eval_value(context, &result->atom);
 }

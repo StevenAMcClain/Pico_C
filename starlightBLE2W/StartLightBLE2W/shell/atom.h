@@ -138,6 +138,35 @@ typedef struct atom
 } atom_t;
 
 
+typedef enum
+{
+    ATOM_CLONE_ALLOW_COMMANDS    = 1u << 0,
+    ATOM_CLONE_ALLOW_ASSIGNMENTS = 1u << 1,
+    ATOM_CLONE_ALLOW_VARIABLES   = 1u << 2
+} atom_clone_flags_t;
+
+#define ATOM_CLONE_MAX_DEPTH 32u
+#define ATOM_CLONE_MAX_NODES 256u
+
+typedef void* (*atom_clone_alloc_f)(
+    void* user,
+    size_t size
+);
+
+typedef struct
+{
+    atom_clone_alloc_f alloc;
+    void* user;
+
+    uint32_t flags;
+    size_t nodes;
+    size_t max_nodes;
+    size_t max_depth;
+} atom_clone_context_t;
+
+extern atom_t* Atom_Clone_Tree(atom_clone_context_t* clone, const atom_t* src);
+
+//----------------------------------------------------------------------------
 #define ATOM_VAL(a, t, v) (((a)->flags & ATOM_FLAG_IS_POINTER) ? *((volatile t*)(a)->data.ptr) : (a)->data.v)
 
 static inline bool Atom_Bool_Value(const atom_t* atom)

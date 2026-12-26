@@ -104,7 +104,7 @@ PUBLIC void add_vars(lexer_h lexer)
     atom.flags = ATOM_FLAG_IS_POINTER;
     atom.data.ptr = &myFloat;
     variable_t* var = Var_Set("MYVAR", &atom);                                  // MYVAR = 0  (WATCHED)
-    if (var) { var->flags |= WATCH_ANY; }
+    if (var) { Var_Watch(var, CONN_NONE, true); }
  
     atom.type = ATOM_TYPE_UINT;
     atom.flags = ATOM_FLAG_IS_READONLY | ATOM_FLAG_IS_POINTER;

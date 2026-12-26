@@ -122,6 +122,25 @@ PUBLIC bool Atom_Copy(context_t* context, atom_t* dst, const atom_t* src, bool p
 
             break;
         }
+        case ATOM_TYPE_STRING:
+        {
+            // Persistent copies own their characters. Pointer-backed atoms
+            // (NODE_NAME, MAC) stay bound to their source.
+            const char* str = (const char*)src->data.ptr;
+
+            if (!persistent || !str || (src->flags & ATOM_FLAG_IS_POINTER)) { break; }
+
+            if (!PSRAM_Balloc) { return POST_ERROR("Atom_Copy: PSRAM allocator unavailable"); }
+
+            size_t len = strlen(str) + 1;
+            char* copy = Balloc(PSRAM_Balloc, len);
+
+            if (!copy) { return POST_ERROR("Atom_Copy: Out of memory copying string"); }
+
+            memcpy(copy, str, len);
+            dst->data.ptr = copy;
+            break;
+        }
         case ATOM_TYPE_LIST:
         {
             // The list must have independent atom nodes.
@@ -247,6 +266,310 @@ PUBLIC atom_t* Atom_Clone_Persistent(const atom_t* src)
     return atom_clone_persistent(src);
 }
 
+// ============================================================================
+//   RECURSIVE CLONING
+// ============================================================================
+
+PRIVATE void* clone_alloc(
+    atom_clone_context_t* ctx,
+    size_t size
+)
+{
+    if (!ctx || !ctx->alloc || !size)
+        return NULL;
+
+    return ctx->alloc(ctx->user, size);
+}
+
+PRIVATE atom_t* clone_node(
+    atom_clone_context_t* ctx,
+    const atom_t* src,
+    size_t depth
+);
+
+PRIVATE bool clone_chain(
+    atom_clone_context_t* ctx,
+    const atom_t* src,
+    atom_t** head,
+    size_t depth
+)
+{
+    atom_t* first = NULL;
+    atom_t* tail = NULL;
+
+    *head = NULL;
+
+    for (const atom_t* item = src;
+         item;
+         item = RLINK_NEXT(item))
+    {
+        atom_t* copy = clone_node(
+            ctx, item, depth
+        );
+
+        if (!copy)
+            return false;
+
+        copy->next = 0;
+
+        if (tail)
+            tail->next = PTR_RLINK(tail, copy);
+        else
+            first = copy;
+
+        tail = copy;
+    }
+
+    *head = first;
+    return true;
+}
+
+PRIVATE atom_t* clone_node(
+    atom_clone_context_t* ctx,
+    const atom_t* src,
+    size_t depth
+)
+{
+    if (!ctx || !src)
+        return NULL;
+
+    if (depth > ctx->max_depth)
+    {
+        POST_ERROR("Clone depth exceeded");
+        return NULL;
+    }
+
+    if (ctx->nodes >= ctx->max_nodes)
+    {
+        POST_ERROR("Clone node limit exceeded");
+        return NULL;
+    }
+
+    ++ctx->nodes;
+
+    atom_t* dst = clone_alloc(
+        ctx, sizeof(atom_t)
+    );
+
+    if (!dst)
+    {
+        POST_ERROR("Clone allocation failed");
+        return NULL;
+    }
+
+    Atom_Zap(dst);
+
+    dst->type = src->type;
+    dst->flags = src->flags;
+    dst->next = 0;
+
+    switch (src->type)
+    {
+        case ATOM_TYPE_EXPRESSION:
+        {
+            operator_t op = src->data.expr.op;
+
+            if (Is_Assignment_Op(op) &&
+                !(ctx->flags &
+                  ATOM_CLONE_ALLOW_ASSIGNMENTS))
+            {
+                POST_ERROR(
+                    "Assignments not permitted"
+                );
+                return NULL;
+            }
+
+            dst->data.expr.op = op;
+
+            if (src->data.expr.lhs)
+            {
+                dst->data.expr.lhs = clone_node(
+                    ctx,
+                    src->data.expr.lhs,
+                    depth + 1
+                );
+
+                if (!dst->data.expr.lhs)
+                    return NULL;
+            }
+
+            if (src->data.expr.rhs)
+            {
+                dst->data.expr.rhs = clone_node(
+                    ctx,
+                    src->data.expr.rhs,
+                    depth + 1
+                );
+
+                if (!dst->data.expr.rhs)
+                    return NULL;
+            }
+
+            return dst;
+        }
+
+        case ATOM_TYPE_COMMAND:
+        {
+            if (!(ctx->flags &
+                  ATOM_CLONE_ALLOW_COMMANDS))
+            {
+                POST_ERROR(
+                    "Commands not permitted"
+                );
+                return NULL;
+            }
+
+            if (!src->data.call.cmd)
+            {
+                POST_ERROR(
+                    "Invalid command descriptor"
+                );
+                return NULL;
+            }
+
+            dst->data.call.cmd =
+                src->data.call.cmd;
+
+            dst->data.call.keyword =
+                src->data.call.keyword;
+
+            if (!clone_chain(
+                    ctx,
+                    src->data.call.args,
+                    &dst->data.call.args,
+                    depth + 1))
+            {
+                return NULL;
+            }
+
+            return dst;
+        }
+
+        case ATOM_TYPE_LIST:
+        {
+            if (!clone_chain(
+                    ctx,
+                    src->data.list.head,
+                    &dst->data.list.head,
+                    depth + 1))
+            {
+                return NULL;
+            }
+
+            return dst;
+        }
+
+        case ATOM_TYPE_VARIABLE:
+        {
+            if (!(ctx->flags &
+                  ATOM_CLONE_ALLOW_VARIABLES))
+            {
+                POST_ERROR(
+                    "Variables not permitted"
+                );
+                return NULL;
+            }
+
+            if (!src->data.ptr)
+            {
+                POST_ERROR(
+                    "Invalid variable reference"
+                );
+                return NULL;
+            }
+
+            dst->data.ptr = src->data.ptr;
+            return dst;
+        }
+
+        case ATOM_TYPE_STRING:
+        case ATOM_TYPE_RSTRING:
+        {
+            const char* str =
+                src->type == ATOM_TYPE_STRING
+                ? (const char*)src->data.ptr
+                : (const char*)RLINK_PTR(
+                    src, src->data.rptr
+                  );
+
+            if (!str)
+            {
+                POST_ERROR("Invalid string");
+                return NULL;
+            }
+
+            size_t len = strlen(str) + 1;
+
+            char* copy = clone_alloc(ctx, len);
+
+            if (!copy)
+            {
+                POST_ERROR(
+                    "String allocation failed"
+                );
+                return NULL;
+            }
+
+            memcpy(copy, str, len);
+
+            dst->type = ATOM_TYPE_STRING;
+            dst->flags = ATOM_FLAG_NONE;
+            dst->data.ptr = copy;
+
+            return dst;
+        }
+
+        case ATOM_TYPE_WORD:
+            memcpy(
+                dst->data.word,
+                src->data.word,
+                sizeof(dst->data.word)
+            );
+            return dst;
+
+        case ATOM_TYPE_BOOL:
+        case ATOM_TYPE_BYTE:
+        case ATOM_TYPE_INT:
+        case ATOM_TYPE_UINT:
+        case ATOM_TYPE_FLOAT:
+        {
+            if (src->flags & ATOM_FLAG_IS_POINTER)
+            {
+                POST_ERROR(
+                    "Pointer-backed literal not permitted"
+                );
+                return NULL;
+            }
+
+            dst->data = src->data;
+            return dst;
+        }
+
+        default:
+            POST_ERROR(
+                "Unsupported clone atom type %d",
+                src->type
+            );
+            return NULL;
+    }
+}
+
+PUBLIC atom_t* Atom_Clone_Tree(
+    atom_clone_context_t* ctx,
+    const atom_t* src
+)
+{
+    if (!ctx || !src || !ctx->alloc ||
+        !ctx->max_nodes || !ctx->max_depth)
+    {
+        POST_ERROR("Invalid clone context");
+        return NULL;
+    }
+
+    ctx->nodes = 0;
+
+    return clone_node(ctx, src, 0);
+}
 
 // ============================================================================
 //  SAFE CHECKERS + CONVERTERS
@@ -517,20 +840,35 @@ PRIVATE bool parse_unsigned_magnitude(const char* s, uint32_t* out, atom_flag_t*
 
 PRIVATE void process_word(atom_t* atom)
 {
-    if (atom->type == ATOM_TYPE_RSTRING || atom->type == ATOM_TYPE_STRING) { return; }
-  
+    if (atom->type == ATOM_TYPE_RSTRING ||
+        atom->type == ATOM_TYPE_STRING)
+    {
+        return;
+    }
+
     char* chp = atom->data.word;
+
+    // Standalone ':' is punctuation, not an operator.
+    // Used by WHEN to separate predicate and action.
+    //
+    if (chp[0] == ':' && chp[1] == '\0')
+    {
+        atom->type = ATOM_TYPE_PUNCT;
+        atom->flags = ATOM_FLAG_NONE;
+        return;
+    }
+
     operator_t op = Operator_Match(chp);
 
     if (op)
     {
         atom->type = ATOM_TYPE_OPERATOR;
-        atom->flags = ATOM_FLAG_NONE;        
+        atom->flags = ATOM_FLAG_NONE;
         atom->data.op = op;
     }
     else if (*chp && strchr("+-*/%<>=!&|^~?:", *chp))
     {
-        POST_ERROR("unsupported operator '%s'", chp);       // stays a WORD; the line is blocked by the error check
+        POST_ERROR("unsupported operator '%s'", chp);
     }
     else
     {
@@ -541,7 +879,11 @@ PRIVATE void process_word(atom_t* atom)
         }
         else
         {
-            command_t* cmd = Command_Find_Name(&Command_Table, atom->data.word);
+            command_t* cmd =
+                Command_Find_Name(
+                    &Command_Table,
+                    atom->data.word
+                );
 
             if (cmd)
             {
@@ -551,7 +893,8 @@ PRIVATE void process_word(atom_t* atom)
             }
             else
             {
-                variable_t* var = Var_Find(atom->data.word);
+                variable_t* var =
+                    Var_Find(atom->data.word);
 
                 if (var)
                 {
@@ -563,13 +906,69 @@ PRIVATE void process_word(atom_t* atom)
                 }
                 else
                 {
-                    atom->type = ATOM_TYPE_WORD;       // WORD (fallback)
+                    atom->type = ATOM_TYPE_WORD;
                     atom->flags = ATOM_FLAG_NONE;
                 }
             }
         }
     }
 }
+
+// PRIVATE void process_word(atom_t* atom)
+// {
+//     if (atom->type == ATOM_TYPE_RSTRING || atom->type == ATOM_TYPE_STRING) { return; }
+  
+//     char* chp = atom->data.word;
+//     operator_t op = Operator_Match(chp);
+
+//     if (op)
+//     {
+//         atom->type = ATOM_TYPE_OPERATOR;
+//         atom->flags = ATOM_FLAG_NONE;        
+//         atom->data.op = op;
+//     }
+//     else if (*chp && strchr("+-*/%<>=!&|^~?:", *chp))
+//     {
+//         POST_ERROR("unsupported operator '%s'", chp);       // stays a WORD; the line is blocked by the error check
+//     }
+//     else
+//     {
+//         if (Is_Punctuation_Char(*chp))
+//         {
+//             atom->type = ATOM_TYPE_PUNCT;
+//             atom->flags = ATOM_FLAG_NONE;
+//         }
+//         else
+//         {
+//             command_t* cmd = Command_Find_Name(&Command_Table, atom->data.word);
+
+//             if (cmd)
+//             {
+//                 atom->type = ATOM_TYPE_COMMAND;
+//                 atom->flags = ATOM_FLAG_IS_POINTER;
+//                 atom->data.ptr = cmd;
+//             }
+//             else
+//             {
+//                 variable_t* var = Var_Find(atom->data.word);
+
+//                 if (var)
+//                 {
+//                     atom_t* vatom = &var->atom;
+
+//                     atom->type = ATOM_TYPE_VARIABLE;
+//                     atom->flags = vatom->flags;
+//                     atom->data.ptr = var;
+//                 }
+//                 else
+//                 {
+//                     atom->type = ATOM_TYPE_WORD;       // WORD (fallback)
+//                     atom->flags = ATOM_FLAG_NONE;
+//                 }
+//             }
+//         }
+//     }
+// }
 
 
 PRIVATE void atom_promote(atom_t* atom)

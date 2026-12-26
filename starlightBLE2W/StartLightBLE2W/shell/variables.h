@@ -1,4 +1,3 @@
-
 #ifndef VARIABLES_H
 #define VARIABLES_H
 
@@ -11,6 +10,9 @@
 
 #define MAX_VARIABLES 80
 #define VAR_DEP_WORDS ((MAX_VARIABLES + 31u) / 32u)
+
+#define VAR_REFRESH_DEFAULT_MS  500u        // Polling interval for watched volatile values.
+#define VAR_REFRESH_RETRY_MS  10000u        // Back-off after a failed background evaluation.
 
 // Bit 31 of watch_mask: a watch set from a non-BLE session (slot CONN_NONE).
 // Such a watch is sent to every client subscribed to the event stream.
@@ -63,6 +65,11 @@ typedef struct variable
     bool is_computed;
     bool is_dirty;
     bool is_evaluating;
+    bool is_volatile;                           // Reads a live source: never cached.
+    bool failed;                                // Last evaluation failed.
+    uint32_t pass;                              // Top-level read that last evaluated it.
+    uint32_t refresh_ms;                        // Background polling interval, 0 = none.
+    uint32_t next_ms;                           // Next background evaluation.
     atom_t* expression;                         // Persistent PSRAM AST.
     uint32_t dependencies[VAR_DEP_WORDS];        // Variables this value reads.
     uint32_t dependents[VAR_DEP_WORDS];          // Computed values that read this.
@@ -105,7 +112,12 @@ extern const atom_t* Var_Read(
     context_t* context,
     variable_t* var);
 
-extern void Var_Refresh_Watched(context_t* context);
+// Core 1 only. Recompute watched computed variables that are dirty, or are
+// volatile and due.
+extern void Var_Refresh_Watched(void);
+
+// Set how often a watched volatile computed variable is polled (0 = never).
+extern void Var_Set_Refresh(variable_t* var, uint32_t interval_ms);
 
 
 // Define a computed variable from an existing ABLE expression AST.
@@ -160,5 +172,3 @@ extern void Var_Close_Session(
 #endif // VARIABLES_H
 
 // End of file: variables.h
-
-

@@ -75,6 +75,7 @@ PRIVATE bool ends_expression(const atom_t *a)
     return c == ';' 
         || c == ')' 
         || c == ']' 
+        || c == ':'
         || c == '\n';
 }
 
@@ -433,6 +434,13 @@ PRIVATE atom_t* parse_expression(parser_t* parser, int rbp)
 
         if (lbp <= rbp) { break; }
 
+        // "1+1+1+..." is parsed in this loop, but the tree it builds is walked
+        // recursively (evaluate, clone, ...), so its height must be limited here.
+        if (++parser->ops > MAX_PARSE_OPS)
+        {
+            return POST_ERROR("Expression has too many operators (max %d)!", MAX_PARSE_OPS);
+        }
+
         left = led(parser, parser->cur, left);
     }
 
@@ -478,6 +486,7 @@ PUBLIC atom_t* Expr_List_Build(context_t* context, atom_t* first_atom)
         if (is_punct(parser.cur, ';') || is_punct(parser.cur, '\n')) { next_atom(&parser); continue; }
 
         size_t serial = Error_Serial;
+        parser.ops = 0;
         atom_t* expr = parse_expression(&parser, 0);
 
         if (!expr)

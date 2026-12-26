@@ -29,7 +29,7 @@
 #define RESULT_BUFF_SIZE 250
 
 #define LEXER_HEAP_SIZE (16 * 1024)           // Maximum room for atom list and expression tree.
-PRIVATE lexer_h lexer = NIL;
+PRIVATE lexer_h lexers[MAX_CONNECTIONS];      // One per slot: no shared parse state.
 
 // -----------------------------------------------------------------------------
 #define WHEN_HEAP_SIZE (4 * 1024)
@@ -48,6 +48,7 @@ PRIVATE bool tick_timer_cb(repeating_timer_t *rt)    // This runs every interval
     UNUSED(rt);  // Not used in this callback, but required by the function signature.
 
     now_ms = to_ms_since_boot(get_absolute_time());
+    __sev();                                // Make sure core 1 wakes to poll.
 
     // Here you can add any periodic tasks that need to run every TICK_INTERVAL_MS milliseconds.
 
@@ -107,7 +108,7 @@ PRIVATE void lexer_process(context_t* context, atom_t* first)
 
         Atom_Promote_List(atom);          // First atom is at base of heap.
 
-        D(DEBUG_LEXER_DUMP, Lexer_Dump(lexer));
+        D(DEBUG_LEXER_DUMP, Lexer_Dump(lexers[Shell_Current_Slot]));
 
         atom_t *list = Expr_List_Build(context, atom);
 
@@ -124,27 +125,34 @@ PRIVATE void lexer_process(context_t* context, atom_t* first)
 }
 
 
-PRIVATE void shell_initialize()
+PRIVATE bool shell_initialize()
 {
-    lexer = Lexer_Initialize(LEXER_HEAP_SIZE, lexer_process);
-
-    if (lexer)
+    for (int i = 0; i < MAX_CONNECTIONS; ++i)
     {
-        when_context.heap = Balloc_Init(when_heap_mem, sizeof when_heap_mem);
+        lexers[i] = Lexer_Initialize(LEXER_HEAP_SIZE, lexer_process);
 
-        if (!when_context.heap)
+        if (!lexers[i])
         {
-            POST_ERROR("WHEN heap initialization failed");
-            return;
+            POST_ERROR("Lexer_Initialize failed (slot %d)", i);
+            return false;
         }
-
-        When_Initialize();
-
-        flash_safe_execute_core_init();  // Initialize flash access for multicore operation
-
-        add_repeating_timer_ms(TICK_INTERVAL_MS, tick_timer_cb, NULL, &tick_timer);                   // Start the periodic timer tick
     }
-    else { POST_ERROR("Lexer_Initialize failed"); }
+
+    when_context.heap = Balloc_Init(when_heap_mem, sizeof when_heap_mem);
+
+    if (!when_context.heap)
+    {
+        POST_ERROR("WHEN heap initialization failed");
+        return false;
+    }
+
+    When_Initialize();
+
+    flash_safe_execute_core_init();  // Initialize flash access for multicore operation
+
+    add_repeating_timer_ms(TICK_INTERVAL_MS, tick_timer_cb, NULL, &tick_timer);                   // Start the periodic timer tick
+
+    return true;
 }
 
 
@@ -171,7 +179,7 @@ PRIVATE void run_line(int slot, session_t* s)
 {
     Shell_Current_Slot = slot;
 
-    Lexer_Process_Buffer(lexer, s->line, s->len);       // One complete line, including its '\n'.
+    Lexer_Process_Buffer(lexers[slot], s->line, s->len);       // One complete line, including its '\n'.
 
     if (Error_Posted()) { Error_Flush("Errors:\n"); }   // Goes to this session.
 
@@ -184,6 +192,8 @@ PRIVATE void run_line(int slot, session_t* s)
 PRIVATE void line_too_long(int slot)
 {
     Shell_Current_Slot = slot;
+
+    Lexer_Discard(lexers[slot]);            // Drop any open comment or continuation too.
 
     POST_ERROR("line too long (max %d)", SESSION_LINE_MAX);
     Error_Flush("Errors:\n");
@@ -203,11 +213,13 @@ PRIVATE void shell_packet(spsc_type_t type, int slot, uint32_t gen, const char* 
             memset(s, 0, sizeof *s);
             s->active = true;
             s->gen    = gen;
+            Lexer_Discard(lexers[slot]);
             Var_Close_Session(slot);                    // Clear any watches left by a previous client.
             break;
 
         case SPSC_CLOSE:
             memset(s, 0, sizeof *s);
+            Lexer_Discard(lexers[slot]);                // Never execute a half-finished line.
             Var_Close_Session(slot);                    // Drop this client's watches.
             break;
 
@@ -252,12 +264,10 @@ PUBLIC void Shell_Core(void)
 {
     Core1_Setup_Stack_Monitor();
 
-    shell_initialize();
-
-    if (!lexer || !when_context.heap)
+    if (!shell_initialize())
         return;
 
-    add_vars(lexer);
+    add_vars(lexers[0]);                    // B_SIZE: all lexer heaps are the same size.
 
     while (1)
     {
@@ -269,6 +279,8 @@ PUBLIC void Shell_Core(void)
         Att_Poll_Changes();
 
         When_Poll(&when_context);
+
+        Var_Refresh_Watched();              // Dirty now, volatile at their interval.
 
         if (Watcher_Posted()) { Watcher_Flush(); }
 

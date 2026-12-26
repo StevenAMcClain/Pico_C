@@ -27,6 +27,7 @@ extern balloc_h Lexer_Heap(lexer_h lh);
 extern atom_t* Lexer_Trim_End(atom_t* first);
 
 extern void Lexer_Process_Buffer(lexer_h ph, char* buff, size_t buff_size);
+extern bool Lexer_Discard(lexer_h lh);
 
 extern bool Is_Punctuation_Char(char c);
 

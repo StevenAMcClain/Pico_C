@@ -3,6 +3,7 @@
 #include "common.h"
 #include "variables.h"
 
+#include <stdalign.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -20,6 +21,16 @@
 
 
 #define WATCHER_BUFF_SIZE 256
+#define REFRESH_HEAP_SIZE (4 * 1024)
+
+extern volatile uint32_t now_ms;
+
+// Scratch heap for evaluations that have no input line (core 1 only).
+PRIVATE alignas(max_align_t) uint8_t refresh_mem[REFRESH_HEAP_SIZE];
+PRIVATE context_t refresh_context;
+
+// Counts top-level reads, so a volatile value is evaluated once per read tree.
+PRIVATE uint32_t read_pass[2] = { 0, 0 };
 
 PRIVATE variable_t* variables = NULL;
 PRIVATE size_t variable_count = 0;
@@ -32,6 +43,9 @@ PRIVATE hash_table_t* hashtab = NULL;
 PRIVATE variable_t* reactive_owner[2] = { NULL, NULL };
 PRIVATE critical_section_t reactive_lock;
 PRIVATE uint32_t reactive_revision = 0;
+
+#define MAX_COMPUTED_DEPTH 6           // Nested computed-variable evaluations.
+PRIVATE uint8_t computed_depth[2];     // One counter per core.
 
 PRIVATE unsigned reactive_core(void)
 {
@@ -92,6 +106,10 @@ PUBLIC void Var_Initialize(void)
     variables = NULL;
     hashtab = NULL;
     reactive_owner[0] = reactive_owner[1] = NULL;
+
+    refresh_context.heap = Balloc_Init(refresh_mem, sizeof refresh_mem);
+
+    if (!refresh_context.heap) { POST_ERROR("Refresh heap initialization failed"); }
 
     if (!PSRAM_Balloc)
     {
@@ -298,13 +316,26 @@ PRIVATE void Var_Commit_Dependencies(variable_t* var)
     memcpy(var->dependencies, var->pending_dependencies,
            sizeof(var->dependencies));
 
+    bool is_volatile = false;
+
     for (unsigned i = 0; i < variable_count; ++i)
     {
         if (dep_test(var->dependencies, i))
         {
+            const variable_t* dep = &variables[i];
+
             dep_set(variables[i].dependents, var->index);
+
+            // Sources that change without telling us, directly or indirectly.
+            if (dep->get_function || dep->is_volatile ||
+                (dep->atom.flags & ATOM_FLAG_IS_POINTER))
+            {
+                is_volatile = true;
+            }
         }
     }
+
+    var->is_volatile = is_volatile;
 
     dep_zero(var->pending_dependencies);
 }
@@ -326,8 +357,19 @@ PUBLIC const atom_t* Var_Read(context_t* context, variable_t* var)
             return POST_ERROR("Circular or concurrent evaluation of computed variable '%s'!", var->name);
         }
 
-        bool needs_eval = var->is_dirty;
+        unsigned core = reactive_core();
+
+        if (!reactive_owner[core]) { ++read_pass[core]; }      // A new top-level read.
+
+        bool needs_eval = var->is_dirty ||
+                          (var->is_volatile && var->pass != read_pass[core]);
         uint32_t start_revision = reactive_revision;
+
+        if (needs_eval && computed_depth[core] >= MAX_COMPUTED_DEPTH)
+        {
+            critical_section_exit(&reactive_lock);
+            return POST_ERROR("Computed variable chain too deep at '%s'!", var->name);
+        }
         if (needs_eval) var->is_evaluating = true;
 
         critical_section_exit(&reactive_lock);
@@ -336,29 +378,39 @@ PUBLIC const atom_t* Var_Read(context_t* context, variable_t* var)
         {
             dep_zero(var->pending_dependencies);
 
-            unsigned core = reactive_core();
             variable_t* previous_owner = reactive_owner[core];
             reactive_owner[core] = var;
 
             uint32_t error_serial = Error_Serial;
+            ++computed_depth[core];
             const atom_t* result = Eval_Expression(context, var->expression);
+            --computed_depth[core];
 
             reactive_owner[core] = previous_owner;
 
-            if (!result || Error_Serial != error_serial)
+            bool ok = result && Error_Serial == error_serial;
+            bool changed = false;
+            atom_t updated;
+
+            if (ok)
             {
-                critical_section_enter_blocking(&reactive_lock);
-                var->is_evaluating = false;
-                dep_zero(var->pending_dependencies);
-                critical_section_exit(&reactive_lock);
-                return NULL;
+                changed = !Atom_Equals(&var->atom, result);
+
+                // Unchanged strings and lists keep their storage: copying them
+                // on every re-evaluation would eat PSRAM.
+                bool allocates = result->type == ATOM_TYPE_STRING  ||
+                                 result->type == ATOM_TYPE_RSTRING ||
+                                 result->type == ATOM_TYPE_LIST;
+
+                if (changed || !allocates) { ok = Atom_Copy(context, &updated, result, true); }
+                else                       { updated = var->atom; }
             }
 
-            atom_t updated;
-            if (!Atom_Copy(context, &updated, result, true))
+            if (!ok)
             {
                 critical_section_enter_blocking(&reactive_lock);
                 var->is_evaluating = false;
+                var->failed = true;
                 dep_zero(var->pending_dependencies);
                 critical_section_exit(&reactive_lock);
                 return NULL;
@@ -369,10 +421,10 @@ PUBLIC const atom_t* Var_Read(context_t* context, variable_t* var)
 
             critical_section_enter_blocking(&reactive_lock);
 
-            bool changed = !Atom_Equals(&var->atom, &updated);
-
             Var_Commit_Dependencies(var);
             var->atom = updated;
+            var->failed = false;
+            var->pass = read_pass[core];
 
             // If an ordinary source changed while this expression was being
             // evaluated, leave the cache dirty so the next read retries.
@@ -407,26 +459,39 @@ PUBLIC const atom_t* Var_Read(context_t* context, variable_t* var)
 }
 
 
-// Recompute dirty computed variables that have active watches.
-//
-// Reading a watched variable also recursively evaluates any dirty
-// computed dependencies. Var_Read() sends notifications only when
-// the computed value actually changes.
-PUBLIC void Var_Refresh_Watched(context_t* context)
+// Recompute watched computed variables: dirty ones immediately, volatile ones
+// at their polling interval. Var_Read() notifies only when the value changes.
+PUBLIC void Var_Refresh_Watched(void)
 {
-    if (!context) return;
+    if (!refresh_context.heap) return;
 
     for (size_t i = 0; i < variable_count; ++i)
     {
         variable_t* var = &variables[i];
 
-        if (!var->is_computed) continue;
-        if (!var->watch_mask) continue;
-        if (!var->is_dirty) continue;
+        if (!var->is_computed || !var->watch_mask) continue;
 
-        // Var_Read performs the recomputation and notification.
-        (void)Var_Read(context, var);
+        bool due  = (int32_t)(now_ms - var->next_ms) >= 0;     // Wrap-safe.
+        bool poll = var->is_volatile && var->refresh_ms && due;
+
+        if (var->failed && !due) continue;                  // Don't spam errors.
+        if (!var->is_dirty && !poll) continue;
+
+        var->next_ms = now_ms + var->refresh_ms;
+
+        Balloc_Clear(refresh_context.heap);
+
+        if (!Var_Read(&refresh_context, var)) { var->next_ms = now_ms + VAR_REFRESH_RETRY_MS; }
     }
+}
+
+
+PUBLIC void Var_Set_Refresh(variable_t* var, uint32_t interval_ms)
+{
+    if (!var) return;
+
+    var->refresh_ms = interval_ms;
+    var->next_ms = now_ms;
 }
 
 
@@ -458,6 +523,7 @@ PUBLIC variable_t* Var_DefineComputed(const char* name, const atom_t* expression
 
     var->is_computed = true;
     var->is_dirty = true;
+    var->refresh_ms = VAR_REFRESH_DEFAULT_MS;
     var->expression = saved_expression;
     var->atom.flags = ATOM_FLAG_IS_READONLY;
 
@@ -501,25 +567,6 @@ PUBLIC bool Var_SetValue(variable_t* var, const atom_t* value)
     if (!Atom_Copy(NULL, &updated, value, true)) return false;
 
     updated.next = 0;
-
-    if (value->type == ATOM_TYPE_RSTRING)
-    {
-        const char* src = (const char*)RLINK_PTR(value, value->data.rptr);
-
-        if (!src || !PSRAM_Balloc) { return false; }
-
-        size_t len = strlen(src) + 1;
-
-        char* copy = Balloc(PSRAM_Balloc, len);
-
-        if (!copy) { return false; }
-
-        memcpy(copy, src, len);
-
-        updated.type = ATOM_TYPE_STRING;
-        updated.flags = ATOM_FLAG_NONE;
-        updated.data.ptr = copy;
-    }
 
     var->atom = updated;
 
@@ -763,6 +810,16 @@ PUBLIC variable_t* Var_Find(const char* name)
 PUBLIC variable_t* Var_Get(const char* name)
 {
     variable_t* var = Var_Find(name);
+
+    if (var && var->is_computed)                // $name, patterns: evaluate first.
+    {
+        if (!refresh_context.heap) return NULL;
+
+        Balloc_Clear(refresh_context.heap);
+
+        return Var_Read(&refresh_context, var) ? var : NULL;
+    }
+
     if (var && var->get_function) var->get_function(var);
     return var;
 }
@@ -848,4 +905,3 @@ PUBLIC void Dump_Variables(char** buffp, size_t* buffsizep, const char* glob)
 
 
 // End of file: variables.c
-

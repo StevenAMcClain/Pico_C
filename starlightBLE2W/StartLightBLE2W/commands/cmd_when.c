@@ -11,6 +11,35 @@
 #include "evaluator.h"
 #include "parser.h"
 
+#define WHEN_PREDICATE_FLAGS \
+    ATOM_CLONE_ALLOW_VARIABLES
+
+#define WHEN_ACTION_FLAGS \
+    (ATOM_CLONE_ALLOW_VARIABLES | \
+     ATOM_CLONE_ALLOW_COMMANDS | \
+     ATOM_CLONE_ALLOW_ASSIGNMENTS)
+
+
+#define WHEN_ARENA_SIZE 4096u
+
+typedef union
+{
+    max_align_t alignment;
+    uint8_t bytes[WHEN_ARENA_SIZE];
+} when_arena_storage_t;
+
+typedef struct
+{
+    when_arena_storage_t storage;
+    size_t used;
+} when_arena_t;
+
+PRIVATE when_arena_t* when_arenas = NULL;
+
+PRIVATE bool when_arena_used[MAX_WHEN_REGISTRATIONS];
+
+PRIVATE bool when_arenas_initialized = false;
+
 // -----------------------------------------------------------------------------
 // Internal representation
 // -----------------------------------------------------------------------------
@@ -37,6 +66,7 @@ typedef struct
     atom_t* predicate;
     atom_t* action;
 
+    when_arena_t* arena;
 
 } when_entry_t;
 
@@ -49,6 +79,142 @@ PRIVATE bool initialized = false;
 // -----------------------------------------------------------------------------
 // Helpers
 // -----------------------------------------------------------------------------
+
+PRIVATE bool When_Arena_Initialize(void)
+{
+    // Already initialized.
+    //
+    if (when_arenas_initialized)
+    {
+        return true;
+    }
+
+    if (!PSRAM_Balloc)
+    {
+        return POST_ERROR(
+            "WHEN: PSRAM allocator unavailable"
+        );
+    }
+
+    // Allocate the entire arena pool once.
+    //
+    size_t size =
+        sizeof(when_arena_t) *
+        MAX_WHEN_REGISTRATIONS;
+
+    when_arena_t* pool =
+        Balloc(PSRAM_Balloc, size);
+
+    if (!pool)
+    {
+        return POST_ERROR(
+            "WHEN: unable to allocate arena pool"
+        );
+    }
+
+    // Initialize every arena.
+    //
+    memset(pool, 0, size);
+
+    // Mark every arena available.
+    //
+    memset(
+        when_arena_used,
+        0,
+        sizeof(when_arena_used)
+    );
+
+    // Publish the pool only after initialization.
+    //
+    when_arenas = pool;
+    when_arenas_initialized = true;
+
+    return true;
+}
+
+PRIVATE when_arena_t* When_Arena_Acquire(void)
+{
+    if (!when_arenas_initialized || !when_arenas)
+    {
+        return NULL;
+    }
+
+    for (size_t i = 0;
+         i < MAX_WHEN_REGISTRATIONS;
+         ++i)
+    {
+        if (!when_arena_used[i])
+        {
+            when_arena_used[i] = true;
+
+            when_arena_t* arena = &when_arenas[i];
+
+            arena->used = 0;
+
+            return arena;
+        }
+    }
+
+    return NULL;
+}
+
+PRIVATE void When_Arena_Release(when_arena_t* arena)
+{
+    if (!when_arenas_initialized ||
+        !when_arenas ||
+        !arena)
+    {
+        return;
+    }
+
+    for (size_t i = 0;
+         i < MAX_WHEN_REGISTRATIONS;
+         ++i)
+    {
+        if (&when_arenas[i] == arena)
+        {
+            arena->used = 0;
+            when_arena_used[i] = false;
+            return;
+        }
+    }
+
+    POST_ERROR("WHEN: invalid arena release");
+}
+
+
+PRIVATE void* when_arena_alloc(
+    void* user,
+    size_t size
+)
+{
+    when_arena_t* arena = user;
+
+    if (!arena || !size)
+        return NULL;
+
+    const size_t align = _Alignof(max_align_t);
+
+    if (arena->used > SIZE_MAX - (align - 1))
+        return NULL;
+
+    size_t offset =
+        (arena->used + align - 1) &
+        ~(align - 1);
+
+    if (offset > WHEN_ARENA_SIZE)
+        return NULL;
+
+    if (size > WHEN_ARENA_SIZE - offset)
+        return NULL;
+
+    void* result = arena->storage.bytes + offset;
+
+    arena->used = offset + size;
+
+    return result;
+}
+
 
 PRIVATE when_entry_t* find_entry(when_id_t id)
 {
@@ -144,7 +310,26 @@ PRIVATE bool get_mode(const atom_t* atom, when_mode_t* mode)
 
 PUBLIC void When_Initialize(void)
 {
+    if (!When_Arena_Initialize())
+    {
+        initialized = false;
+        return;
+    }
+
     memset(entries, 0, sizeof(entries));
+
+    memset(
+        when_arena_used,
+        0,
+        sizeof(when_arena_used)
+    );
+
+    for (size_t i = 0;
+         i < MAX_WHEN_REGISTRATIONS;
+         ++i)
+    {
+        when_arenas[i].used = 0;
+    }
 
     next_id = 1;
     initialized = true;
@@ -161,50 +346,114 @@ PUBLIC bool When_Register(
     bool repeat,
     when_id_t* id)
 {
+    if (id)
+    {
+        *id = 0;
+    }
+
     if (!initialized)
     {
-        return false;
+        return POST_ERROR("WHEN: not initialized");
     }
 
-    if (!predicate || !action || !PSRAM_Balloc)
+    if (!predicate || !action)
     {
-        return false;
+        return POST_ERROR("WHEN: invalid predicate or action");
     }
 
+    // Find an unused registration slot.
+    //
     when_entry_t* entry = allocate_entry();
 
     if (!entry)
     {
-        return false;
+        return POST_ERROR("WHEN: registration table full");
     }
 
-    atom_t* predicate_copy = Atom_Clone_Persistent(predicate);
+    // Acquire a private arena for this registration.
+    // The arena owns both ASTs and all cloned strings.
+    //
+    when_arena_t* arena = When_Arena_Acquire();
+
+    if (!arena)
+    {
+        return POST_ERROR("WHEN: no persistent arena available");
+    }
+
+    // Configure the recursive clone engine.
+    // Predicates may reference variables but cannot
+    // execute commands or perform assignments.
+    //
+    atom_clone_context_t clone = {
+        .alloc     = when_arena_alloc,
+        .user      = arena,
+        .flags     = ATOM_CLONE_ALLOW_VARIABLES,
+        .nodes     = 0,
+        .max_nodes = ATOM_CLONE_MAX_NODES,
+        .max_depth = ATOM_CLONE_MAX_DEPTH
+    };
+
+    // Clone the predicate.
+    //
+    atom_t* predicate_copy =
+        Atom_Clone_Tree(&clone, predicate);
 
     if (!predicate_copy)
     {
-        return false;
+        When_Arena_Release(arena);
+        return POST_ERROR("WHEN: unable to clone predicate");
     }
 
-    atom_t* action_copy = Atom_Clone_Persistent(action);
+    // Actions may execute commands, reference variables,
+    // and perform assignments.
+    //
+    clone.flags =
+        ATOM_CLONE_ALLOW_VARIABLES |
+        ATOM_CLONE_ALLOW_COMMANDS |
+        ATOM_CLONE_ALLOW_ASSIGNMENTS;
+
+    // Clone the action into the same arena.
+    //
+    atom_t* action_copy =
+        Atom_Clone_Tree(&clone, action);
 
     if (!action_copy)
     {
-        // Persistent allocator does not support individual frees.
-        // The unused predicate copy remains allocated.
-        return false;
+        When_Arena_Release(arena);
+        return POST_ERROR("WHEN: unable to clone action");
     }
 
-    entry->id = next_id++;
+    // Both ASTs are now persistent and independent
+    // of the temporary parser heap.
+    //
+    // Assign the registration ID.
+    //
+    when_id_t new_id = next_id++;
 
-    if (next_id == 0) { next_id = 1; }
+    if (next_id == 0)
+    {
+        next_id = 1;
+    }
 
+    // Commit the registration.
+    // active is set last so partially initialized
+    // entries are never visible to the poller.
+    //
+    entry->id        = new_id;
     entry->predicate = predicate_copy;
-    entry->action = action_copy;
-    entry->repeat = repeat;
-    entry->previous = false;
-    entry->active = true;
+    entry->action    = action_copy;
+    entry->arena     = arena;
 
-    if (id) { *id = entry->id; }
+    entry->repeat    = repeat;
+    entry->previous  = false;
+    entry->fired     = false;
+
+    entry->active    = true;
+
+    if (id)
+    {
+        *id = new_id;
+    }
 
     return true;
 }
@@ -277,41 +526,57 @@ PUBLIC bool when_arg_parser(
 
     if (!parser || !atom)
     {
-        return POST_ERROR("Invalid WHEN parser arguments");
+        return POST_ERROR("WHEN: invalid parser arguments");
     }
 
     atom_t* tail = NULL;
-
     atom->data.call.args = NULL;
 
     when_mode_t mode = WHEN_MODE_ONCE;
 
+    // -------------------------------------------// ---------------------------------------------------------
     // Optional mode keyword.
-    //
-    if (parser->cur && parser->cur->type == ATOM_TYPE_SYMBOL)
-    {
-        const char* symbol = parser->cur->data.symbol;
+    // ---------------------------------------------------------
 
-        if (symbol && strcmp(symbol, "REPEAT") == 0)
+    if (parser->cur)
+    {
+        const char* word = NULL;
+
+        if (parser->cur->type == ATOM_TYPE_WORD)
         {
-            mode = WHEN_MODE_REPEAT;
-            Parser_Next(parser);
+            word = parser->cur->data.word;
         }
-        else if (symbol && strcmp(symbol, "RESET") == 0)
+        else if (parser->cur->type == ATOM_TYPE_SYMBOL)
         {
-            mode = WHEN_MODE_RESET;
-            Parser_Next(parser);
+            word = parser->cur->data.symbol;
         }
-        else if (symbol && strcmp(symbol, "CANCEL") == 0)
+
+        if (word)
         {
-            mode = WHEN_MODE_CANCEL;
-            Parser_Next(parser);
+            if (strcmp(word, "REPEAT") == 0)
+            {
+                mode = WHEN_MODE_REPEAT;
+                Parser_Next(parser);
+            }
+            else if (strcmp(word, "RESET") == 0)
+            {
+                mode = WHEN_MODE_RESET;
+                Parser_Next(parser);
+            }
+            else if (strcmp(word, "CANCEL") == 0)
+            {
+                mode = WHEN_MODE_CANCEL;
+                Parser_Next(parser);
+            }
         }
     }
 
-    // Store the mode as the first internal argument.
-    //
-    atom_t* mode_atom = new_mode_atom(parser->context, mode);
+    // ---------------------------------------------------------
+    // Store mode as the first internal argument.
+    // ---------------------------------------------------------
+
+    atom_t* mode_atom =
+        new_mode_atom(parser->context, mode);
 
     if (!mode_atom)
     {
@@ -323,16 +588,24 @@ PUBLIC bool when_arg_parser(
         return POST_ERROR("WHEN: cannot append mode");
     }
 
-    // RESET and CANCEL each take one ID expression.
-    //
-    if (mode == WHEN_MODE_RESET || mode == WHEN_MODE_CANCEL)
+    // ---------------------------------------------------------
+    // RESET and CANCEL require one ID expression.
+    // ---------------------------------------------------------
+
+    if (mode == WHEN_MODE_RESET ||
+        mode == WHEN_MODE_CANCEL)
     {
-        atom_t* id_expr = Parser_Parse_Expression(parser, 0);
+        atom_t* id_expr =
+            Parser_Parse_Expression(parser, 0);
 
         if (!id_expr)
         {
-            return POST_ERROR("WHEN %s requires an ID",
-                              mode == WHEN_MODE_RESET ? "RESET" : "CANCEL");
+            return POST_ERROR(
+                "WHEN %s requires an ID",
+                mode == WHEN_MODE_RESET
+                    ? "RESET"
+                    : "CANCEL"
+            );
         }
 
         if (!append_arg(parser, atom, &tail, id_expr))
@@ -343,25 +616,58 @@ PUBLIC bool when_arg_parser(
         return true;
     }
 
-    // Normal and REPEAT forms take a predicate and an action.
+    // ---------------------------------------------------------
+    // Parse predicate.
     //
-    atom_t* predicate = Parser_Parse_Expression(parser, 0);
+    // Syntax:
+    //
+    // WHEN <predicate> : <action>
+    // ---------------------------------------------------------
+
+    atom_t* predicate =
+        Parser_Parse_Expression(parser, 0);
 
     if (!predicate)
     {
-        return POST_ERROR("WHEN requires a predicate");
+        return POST_ERROR("WHEN: predicate required");
     }
+
+    // ---------------------------------------------------------
+    // Require ':' separator.
+    // ---------------------------------------------------------
+
+    if (!parser->cur ||
+        parser->cur->type != ATOM_TYPE_PUNCT ||
+        parser->cur->data.word[0] != ':')
+    {
+        return POST_ERROR(
+            "WHEN: expected ':' between predicate and action"
+        );
+    }
+
+    // Consume ':'.
+    //
+    Parser_Next(parser);
+
+    // ---------------------------------------------------------
+    // Parse action.
+    // ---------------------------------------------------------
+
+    atom_t* action =
+        Parser_Parse_Expression(parser, 0);
+
+    if (!action)
+    {
+        return POST_ERROR("WHEN: action required");
+    }
+
+    // ---------------------------------------------------------
+    // Append predicate and action.
+    // ---------------------------------------------------------
 
     if (!append_arg(parser, atom, &tail, predicate))
     {
         return POST_ERROR("WHEN: cannot append predicate");
-    }
-
-    atom_t* action = Parser_Parse_Expression(parser, 0);
-
-    if (!action)
-    {
-        return POST_ERROR("WHEN requires an action");
     }
 
     if (!append_arg(parser, atom, &tail, action))
@@ -371,7 +677,6 @@ PUBLIC bool when_arg_parser(
 
     return true;
 }
-
 
 // -----------------------------------------------------------------------------
 // Raw command handler
@@ -493,6 +798,14 @@ PUBLIC void When_Poll(context_t* context)
 
         bool valid = result && Atom_To_Bool(result, &value);
         bool current = valid && (value != 0);
+
+printf(
+    "WHEN id=%lu valid=%d current=%d previous=%d\n",
+    (unsigned long)entry->id,
+    valid,
+    current,
+    entry->previous
+);
 
         if (!valid)
         {

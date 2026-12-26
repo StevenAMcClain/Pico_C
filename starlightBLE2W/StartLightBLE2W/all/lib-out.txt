@@ -1,0 +1,2319 @@
+Combined source listing for: W:\Dropbox\Pico_C\starlightBLE2W\StartLightBLE2W\lib
+================================================================================
+
+
+================================================================================
+FILE: balloc.c
+================================================================================
+
+// File: balloc.c
+
+#include "common.h"
+#include "balloc.h"
+
+#include <string.h>
+
+
+typedef struct balloc
+{
+    bool reserved;      // When true all unused is reserved.
+
+    uint8_t* base;      // Pointer to the base of the buffer
+    uint8_t* next;      // Pointer to the next free memory location
+    
+    size_t size;        // Total size of empty buffer
+    size_t room_left;   // Remaining bytes available
+
+    size_t room_left_min;   // Minimum remaining bytes available ever seen.
+
+} balloc_t;
+
+
+PUBLIC void Balloc_Clear(balloc_h bh)
+{
+    if (bh)
+    {
+        balloc_t* bp = bh;
+
+        DBG(0, DEBUG_BALLOC, "used: %u\n", (unsigned)(bp->next - bp->base));
+
+        if (bp->room_left < bp->room_left_min)
+        {
+            bp->room_left_min = bp->room_left;
+        }
+        bp->next = bp->base;
+        bp->room_left = bp->size;
+        bp->reserved = false;
+    }
+}
+
+
+PUBLIC balloc_h Balloc_Init(uint8_t* base, size_t size)
+{
+    balloc_t* bp = NULL;
+
+    if (size > sizeof(balloc_t))
+    {
+        bp = (balloc_t*)base;
+        bp->next = bp->base = base + sizeof(balloc_t);
+        bp->room_left_min = bp->room_left = bp->size = size - sizeof(balloc_t);
+        bp->reserved = false;
+    }
+    return (void*)bp;
+}
+
+
+PUBLIC void* Balloc(balloc_h bh, size_t size)
+{
+    if (!bh || size == 0) { return NULL; }
+
+    balloc_t* bp = (balloc_t*)bh;
+
+    if (bp->reserved) { return NULL; }
+
+    const size_t ALIGN = _Alignof(max_align_t);    // Required alignment (you can change this)
+
+    uintptr_t raw = (uintptr_t)bp->next;
+    uintptr_t aligned = (raw + (ALIGN - 1)) & ~(ALIGN - 1);
+
+    size_t padding = aligned - raw;
+
+    if (  padding > bp->room_left || size > bp->room_left - padding) { return NULL; }        // Check total required space
+
+    bp->next = (uint8_t*)aligned;          // Apply alignment
+    bp->room_left -= padding;
+
+    void* ptr = bp->next;                  // Allocate
+    bp->next += size;
+    bp->room_left -= size;
+
+    return ptr;
+}
+// 
+
+PUBLIC void* Ballocz(balloc_h bp, size_t size)
+{
+    uint8_t* ptr = Balloc(bp, size);
+
+    if (ptr) { memset(ptr, 0, size); }
+
+    return ptr;
+}
+
+
+PUBLIC void* Balloc_Base(balloc_h bh)
+{
+    return bh ? ((balloc_t*)bh)->base : NULL;
+}
+
+
+PUBLIC bool Balloc_Reserve(balloc_h bh)
+{
+    bool result = false;
+
+    if (bh)
+    {
+        balloc_t* bp = bh;
+
+        if (!bp->reserved)
+        {
+            const size_t ALIGN = _Alignof(max_align_t);
+            uintptr_t raw     = (uintptr_t)bp->next;
+            uintptr_t aligned = (raw + (ALIGN - 1)) & ~(ALIGN - 1);
+            size_t    pad     = aligned - raw;
+
+            if (pad <= bp->room_left)
+            {
+                bp->next       = (uint8_t*)aligned;
+                bp->room_left -= pad;
+                bp->reserved   = true;
+                result         = true;
+            }
+        }
+    }
+    return result;
+}
+
+
+PUBLIC void Balloc_Release(balloc_h bh)
+{
+    if (bh) { balloc_t* bp = bh; bp->reserved = false; }
+}
+
+
+PUBLIC void* Balloc_Top(balloc_h bh)
+{
+    void* result = NULL;
+
+    if (bh) { balloc_t* bp = bh; result = bp->next; }
+
+    return result;
+}
+
+
+PUBLIC void* Balloc_Next(balloc_h bh)
+{
+    void* result = NULL;
+
+    if (bh) { balloc_t* bp = bh; result = bp->next; }
+
+    return result;
+}
+
+
+PUBLIC size_t Balloc_Left(balloc_h bh)
+{
+    size_t result = 0;
+
+    if (bh) { balloc_t* bp = bh; result = bp->room_left; }
+
+    return result;
+}
+
+
+PUBLIC size_t Balloc_Size(balloc_h bh)
+{
+    size_t result = 0;
+
+    if (bh) { balloc_t* bp = bh; result = bp->size; 
+    }
+    return result;
+}
+
+
+PUBLIC size_t* Balloc_SizeP(balloc_h bh)
+{
+    size_t* result = 0;
+
+    if (bh) { balloc_t* bp = bh; result = &bp->size; }
+
+    return result;
+}
+
+
+// End of file: balloc.c
+
+
+
+
+================================================================================
+FILE: balloc.h
+================================================================================
+
+// File: balloc.h
+
+#ifndef BALLOC_H
+#define BALLOC_H
+
+#include "common.h"
+
+typedef void* balloc_h;
+
+extern balloc_h PSRAM_Balloc;
+
+extern balloc_h PSram_Init(void);
+
+extern balloc_h Balloc_Init(uint8_t* base, size_t size);
+
+extern void Balloc_Clear(balloc_h bh);
+
+extern void* Balloc(balloc_h bp, size_t size);
+extern void* Ballocz(balloc_h bp, size_t size);
+
+extern bool Balloc_Reserve(balloc_h bh);
+extern void Balloc_Release(balloc_h bh);
+
+extern   void* Balloc_Base (balloc_h bh);
+extern   void* Balloc_Top  (balloc_h bh);
+extern   void* Balloc_Next (balloc_h bh);
+extern size_t  Balloc_Left (balloc_h bh);
+extern size_t  Balloc_Size (balloc_h bh);
+extern size_t* Balloc_SizeP(balloc_h bh);
+
+#endif // BALLOC_H
+
+// End of file: balloc.h
+
+
+
+================================================================================
+FILE: config.c
+================================================================================
+
+// File: config.c
+
+#include "common.h"
+#include "config.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "BLECore.h"
+#include "error.h"
+#include "ABLE_service.h"
+#include "picoflash.h"
+#include "picopins.h"
+
+#define CONFIG_COOKIE 0x454C4241   //'ABLE'
+
+PUBLIC size_t Script_Sector = BAD_FLASH_SECTOR; 
+PUBLIC char* Script_Start = "";
+
+#define SKIP_PIN 0xFF
+
+
+PUBLIC int Save_Config(const char* str)
+{
+    int result = PICO_ERROR_GENERIC;
+
+    if (str)
+    {
+        if (Flash_Erase_All_Sectors() == PICO_OK)
+        {
+            result = Flash_Write_Buff(0, (uint8_t*)str, strlen(str) + 1);
+
+            if (result == PICO_OK)
+            {
+                size_t len = strlen(str);
+                Script_Sector = (len / FLASH_SECTOR_SIZE) + 1;
+                Script_Start = (char*)Flash_Sector_Number_To_Address(Script_Sector);
+            }
+            }
+            else { POST_ERROR("Flash erase failed!"); }
+    }
+    return result;
+}
+
+
+PUBLIC char* Config_File(void)
+{
+    return (char*)Flash_Sector_Number_To_Address(0);
+}
+
+
+PUBLIC bool Load_Config(void)
+{
+    bool result = false;
+
+    // Config always starts at sector zero of the flash.
+    //
+    uint32_t* wptr = (uint32_t*)Config_File();
+
+    if (*wptr == CONFIG_COOKIE)
+    {
+        char* ptr = (char*)wptr;
+
+        result = Process_Config(ptr, false);
+
+        if (result)
+        {
+            result = Process_Config(ptr, true);
+
+            if (result)
+            {
+                size_t len = strlen(ptr);
+                Script_Sector = (len / FLASH_SECTOR_SIZE) + 1;
+                Script_Start = (char*)Flash_Sector_Number_To_Address(Script_Sector);
+            }
+            else { POST_ERROR("Real Process failed!"); }
+        }
+        else { POST_ERROR("Test Process failed!"); }
+    }
+    else 
+    {
+        const char* msg = (*wptr == 0xFFFFFFFF) ? "No config!" : "Bad cookie!";
+        POST_ERROR("%s", msg); 
+    }
+
+    return result;
+}
+
+
+PRIVATE void calc_checks(const char* configp, uint32_t* countp, uint32_t* checkp)
+{
+    *countp = *checkp = 0;
+
+    while (*configp)
+    {
+        ++(*countp);
+        (*checkp) += *configp;
+        ++configp;
+    }
+
+    DBG(0, DEBUG_CONFIG, "calculated count %d, check %d\n", (int)(*countp), (int)(*checkp));
+}
+
+
+PRIVATE bool checks_match(const char* configp, uint32_t read_count, uint32_t read_check)
+{
+    uint32_t count, check;
+
+    calc_checks(configp, &count, &check);
+
+    bool pass = (read_count == count && read_check == check);
+
+    if (!pass) { POST_ERROR("pass %d, count %lu %lu, check %lu %lu", pass, read_count, count, read_check, check); }
+
+    return pass;
+}
+
+
+//-----------------------------------------------------------------------------------------------------------------------------------------------------
+
+PRIVATE bool device_init(IOTYPE type, char* name, uint32_t* port_pins, size_t pin_count, const char* desc)
+{
+    const ioserv_function_t* device = io_service_get_device(type);
+
+    if (device) { return device->init(name, port_pins, pin_count, desc); }
+
+    return false;
+}
+
+
+PRIVATE bool space_test(char ch)
+{
+    return ch && ch != '\n' && isspace(ch);
+}
+
+
+PRIVATE const char* skip_space(const char* configp)
+{
+    char ch = *configp;
+
+    while (space_test(ch)) { ch = *(++configp); }
+
+    return configp;
+}
+
+
+PRIVATE bool match_word(const char** configp, const char* word, size_t word_size)
+{
+    bool result = false;
+    const char* p = *configp;
+
+    if (strncasecmp(p, word, word_size) == 0)
+    {
+        p += word_size;                       // Skip word.
+
+        if (space_test(*p))
+        {
+            *configp = skip_space(p);         // Skip space.
+            result = true;
+        }
+    }
+    return result;
+}
+
+
+PRIVATE bool read_number(const char** configp, uint32_t* num)
+{
+    int num_count = 6;    // Max digits in number.
+    bool result = false;
+    const char* p = *configp;
+
+    *num = 0;
+
+    while (num_count && *p && isdigit(*p))
+    {
+        *num *= 10; *num += *p++ - '0';
+        --num_count;
+        result = true;
+    }
+
+    *configp = skip_space(p);
+
+    //DBG(0, DEBUG_CONFIG,"last ch %d\n", **configp);
+
+    return result;
+}
+
+
+PRIVATE bool read_name(const char** configp, char* name, size_t size)
+{
+    bool result = false;
+
+    int count = size - 1;
+    char* namep = name;
+
+    bool isfirst = true;
+    const char* p = *configp;
+
+    *namep = 0;
+
+    while (*p && count)
+    {
+        if ((*p == '_') || (isfirst ? isalpha(*p) : isalnum(*p)))
+        {
+            isfirst = false;
+            *namep++ = *p++;
+            --count;
+            result = true;
+        }
+        else { break; }
+    }
+
+    *namep = 0;
+    *configp = skip_space(p);
+
+    if (!count)   // Description too long?
+    {
+        POST_ERROR("name '%s' too long! must be less than %d characters!", name, size);
+        while (*p && *p != '\n') { ++p; }
+    }
+
+    return result;
+}
+
+
+PRIVATE bool read_description(const char** configp, char* desc, size_t size)
+{
+    bool result = false;
+
+    int count = size - 1;
+    char* descp= desc;
+    const char* p = *configp;
+
+    *descp = 0;
+
+    while (*p && count)
+    {
+        if (*p != '\n')
+        {
+            *descp++ = *p++;
+            --count;
+        }
+        else { break; }
+    }
+
+    *descp = 0;
+    *configp = p;
+
+    if (!count)   // Description too long?
+    {
+        POST_ERROR("'%s' too long! must be less than %d characters!", desc, size);
+        while (*p && *p != '\n') { ++p; }
+    }
+    else { result = true; }
+
+    return result;
+}
+
+
+// typedef enum
+// {
+//     PIN_TYPE_NONE,          // 0 No type (yet).
+//     PIN_TYPE_IN,            // 1 GPIO Input.
+//     PIN_TYPE_OUT,           // 2 GPIO Output.
+//     PIN_TYPE_PWM,           // 3 Single PWM pin.
+//     PIN_TYPE_OBUS,          // 4 Multiple GPIO pins.
+//     PIN_TYPE_LED,           // 5 Mutlple PWM channels.
+//     PIN_TYPE_STRIP,         // 6 Strip of LEDs.
+
+// } PIN_TYPE;
+
+
+PRIVATE IOTYPE parse_pin_type(const char** configp)
+{
+    IOTYPE type = IOTYPE_NONE;
+
+         if (match_word(configp,    "IN", 2)) { type = IOTYPE_INPUT;    }
+    else if (match_word(configp,   "OUT", 3)) { type = IOTYPE_OUTPUT;   }
+    else if (match_word(configp,   "PWM", 3)) { type = IOTYPE_PWM;   }
+    else if (match_word(configp,  "OBUS", 4)) { type = IOTYPE_OUTBUS;  }
+    else if (match_word(configp,   "LED", 3)) { type = IOTYPE_LED;   }
+    else if (match_word(configp, "STRIP", 5)) { type = IOTYPE_STRIP; }
+
+    return type;
+}
+
+#define ALLOW_SKIP true
+#define NO_SKIP false
+
+PRIVATE bool read_pin_number(const char** configp, uint32_t* pin_number, uint8_t* pin_count, size_t max_pins, bool allow_skip)
+{
+    const char* p = *configp;
+    bool result = false;
+    *pin_count = 0;
+
+    while (*p && max_pins)
+    {
+        uint32_t pin_num;
+        
+        if (allow_skip && *p == '.')
+        {
+            p = skip_space(++p);                      // skip past '.'
+            *pin_number++ = SKIP_PIN;
+            (*pin_count)++;                           // one more pin defined.
+            --max_pins;
+        }
+        else if (read_number(&p, &pin_num))          // Read pin number.
+        {
+            if (pin_num <= PICOPIN_MAX || pin_num == BAD_PIN_NUMBER)
+            {
+                DBG(0, DEBUG_CONFIG, "%d) pin_num %d\n", (int)(*pin_count), (int)(pin_num));
+
+                *pin_number++ = pin_num;
+                (*pin_count)++;
+                --max_pins;
+                result = true;
+            }
+            else { POST_ERROR("invalid pin number %lu!", pin_num);  result = false;  break; }
+        }
+        else { break; }
+//        else { POST_ERROR("can't read number '%d'", *p); break; }
+    }
+
+    *configp = p;
+
+//    DBG(0, DEBUG_CONFIG, "result %d, pin count %d, rest of line '%s'\n", result, *pin_count, p);
+
+    return result;
+}
+
+
+PRIVATE bool parse_name_desc(const char** configpp, char* name, char* desc)
+{
+    const char* configp = *configpp;
+    bool result = false;
+
+    configp = skip_space(configp);              // Skip space.
+
+    if (read_name(&configp, name, MAX_NODE_NAME_SIZE))
+    {
+        if (read_description(&configp, desc, MAX_DESCRIPTOR_SIZE))
+        {
+            if (!*configp || *configp == '\n')
+            {
+                if (*configp == '\n') { ++configp; }   // Skip EOL.
+
+                result = true;
+            }
+            else { POST_ERROR("expected newline1!"); }
+        }
+        else { POST_ERROR("expected description!"); }
+    }
+    else { POST_ERROR("expected name!"); }
+
+    *configpp = configp;
+    return result;
+}
+
+#define MAX_PIN_NUMBERS 32
+
+PRIVATE bool parse_pins(const char* configp, bool apply_config)
+{
+    uint32_t old_pins = PicoPin_Reset(&Pico_Pins); 
+
+    bool parsing = true;
+    bool result = false;
+
+    while (parsing && *configp)
+    {
+        configp = skip_space(configp);              // Skip space.
+
+        if (match_word(&configp, "PIN", 3))
+        {
+            IOTYPE type = parse_pin_type(&configp);
+
+            if (type == IOTYPE_STRIP)
+            {
+                uint32_t pin_num[1] = { [0] = 0xFF };
+                uint8_t pin_count;
+
+                if (read_pin_number(&configp, pin_num, &pin_count, 1, false))         // Read pin number.
+                {
+                    uint32_t num_leds = 0;
+
+                    if (read_number(&configp, &num_leds))          // Read num_leds.
+                    {
+                        if (*configp == '0' || *configp == '1') 
+                        {
+                            bool is_rgbw = *configp == '1' ? true : false;
+                            ++configp;                                  // Skip rgbw flag.
+                            configp = skip_space(configp);              // Skip space.
+
+                            char name[MAX_NODE_NAME_SIZE] = {0};
+                            char desc[MAX_DESCRIPTOR_SIZE] = {0};
+
+                            if (parse_name_desc(&configp, name, desc))
+                            {
+                                DBG(0, DEBUG_CONFIG, "pin %u, type %d, num_leds %d, is_rgbw %d, name '%s', desc '%s'\n", 
+                                                   (unsigned int)(pin_num[0]), (int)(type), (int)(num_leds), (int)(is_rgbw), name, desc);
+
+                                if (apply_config)
+                                {
+                                    const ioserv_function_t* device = io_service_get_device(type);
+
+                                    if (device)
+                                    {
+                                        void* fnv = device->init;
+                                        bool (*fn)(char*name, uint8_t port_pin, uint num_leds, bool is_rgbw, char* user_desc) = fnv;
+
+                                        if (!fn(name, *pin_num, num_leds, is_rgbw, desc))
+                                        {
+                                            parsing = false;
+                                        }
+                                    }
+                                }
+                                result = true;
+                            }
+                        }
+                        else { POST_ERROR("expected '0' or '1' for has_rgbw!"); result = false; break; }
+                    }
+                    else { POST_ERROR("expected num_leds!"); result = false; break; }
+                }
+                else { POST_ERROR("expected pin_number!"); result = false; break; }
+            }
+            else if (type != IOTYPE_NONE)
+            {
+                uint32_t pin_num[MAX_PIN_NUMBERS] = {[0 ... (MAX_PIN_NUMBERS-1)] = BAD_PIN_NUMBER};
+                uint8_t pin_count;
+                size_t max_pins = (type == IOTYPE_OUTBUS || type == IOTYPE_LED) ? MAX_PIN_NUMBERS : 1;
+                bool allow_skip = type == IOTYPE_LED ? ALLOW_SKIP : NO_SKIP;
+
+                if (read_pin_number(&configp, pin_num, &pin_count, max_pins, allow_skip))         // Read pin number(s).
+                {
+                    char name[MAX_NODE_NAME_SIZE] = {0};
+                    char desc[MAX_DESCRIPTOR_SIZE] = {0};
+
+                    if (parse_name_desc(&configp, name, desc))
+                    {
+                        DBG(0, DEBUG_CONFIG, "pin %lu, type %d, name '%s', desc '%s'\n", pin_num[0], type, name, desc);
+
+                        if (apply_config)
+                        {
+                            if (!device_init(type, name, pin_num, pin_count, desc))
+                            {
+                                parsing = false;
+                            }
+                        }
+
+                        result = true;
+                    }
+                }
+                else { POST_ERROR("expected pin_number!"); result = false; break; }
+            }
+            else { POST_ERROR("expected pin type!"); result = false; break; }
+        }
+        else { POST_ERROR("expected 'PIN'!"); result = false; break; }
+    }
+
+    if (!apply_config) { PicoPin_Set(&Pico_Pins, old_pins); }          // Restore old pin settings.
+
+    return result;
+}
+
+
+PUBLIC bool Process_Config(const char* configp, bool apply_config)
+{
+    bool result = false;
+
+    DBG(0, DEBUG_CONFIG, "start.\n");
+
+    if (configp && *configp)
+    {
+        if (match_word(&configp, "ABLE", 4))
+        {
+            uint32_t count, check;
+            
+            if (read_number(&configp, &count))          // Read count.
+            {
+                if (read_number(&configp, &check))      // Read check.
+                {
+                    DBG(0, DEBUG_CONFIG, "read count %u, check %u\n", (unsigned int)count, (unsigned int)check);
+
+                    configp = skip_space(configp);      // Skip space.
+
+                    if (*configp == '\n')
+                    {
+                        ++configp;                      // Skip EOL.
+
+                        if (checks_match(configp, count, check))
+                        {
+                            configp = skip_space(configp);
+
+                            if (match_word(&configp, "ADV", 3))
+                            {
+                                char name[MAX_NODE_NAME_SIZE] = {0};
+
+                                if (read_name(&configp, name, sizeof(name)))
+                                {
+                                    DBG(0, DEBUG_CONFIG, "name is '%s'\n", name);
+
+                                    if (apply_config) { BLE_Set_Node_Name(name); }
+
+                                    configp = skip_space(configp);
+
+                                    if (*configp == '\n')
+                                    {
+                                        ++configp;
+                                        DBG(0, DEBUG_CONFIG, "ready to parse pins, etc.\n");
+                                        result = parse_pins(configp, apply_config);
+                                    }
+                                    else { POST_ERROR("expected newline2!"); }
+                                }
+                                else { POST_ERROR("expected name!"); }
+                            }
+                            else { POST_ERROR("expected 'ADV'!"); }
+                        }
+                        else 
+                        {
+                            uint32_t gcount, gcheck;
+                            calc_checks(configp, &gcount, &gcheck);
+                            POST_ERROR("checksums failed got (%lu %lu), expected (%lu %lu)!", gcount, gcheck, count, check); 
+                        }
+                    }
+                    else { POST_ERROR("expected newline1!"); }
+                }
+                else { POST_ERROR("expected checksum!"); }
+            }
+            else { POST_ERROR("expected count!"); }
+        }
+        else { POST_ERROR("expected 'ABLE'!"); }
+    }
+    else { POST_ERROR("missing config!"); }
+
+    if (!result && configp) { POST_ERROR("next uint8_t %d %d %d %d\n", *configp, *(configp+1), *(configp+2), *(configp+3)); }
+
+//    DBG(0, DEBUG_CONFIG, "done......\n\n");
+
+    return result;
+}
+
+
+// End of file: config.c
+
+
+//                                     switch (type)
+//                                     {
+//                                         case PIN_TYPE_IN:
+//                                         {
+//                                             if ( !IOServ_GPIO_Input.init(name, pin_num, pin_count, desc) )
+//                                             {
+//                                                 parsing = false;
+//                                             }
+//                                             break;
+//                                         }
+//                                         case PIN_TYPE_OUT:
+//                                         {
+//                                             if ( !IOServ_GPIO_Output.init(name, pin_num, pin_count, desc) )
+//                                             {
+//                                                 parsing = false;
+//                                             }
+//                                             break;
+//                                         }
+//                                         case PIN_TYPE_PWM:
+//                                         {
+//                                             if ( !IOServ_PWM.init(name, pin_num, pin_count, desc) )
+// //                                            if ( !io_device_init_pwm(name, pin_num[0], desc) )
+//                                             {
+//                                                 parsing = false;
+//                                             }
+//                                             break;
+//                                         }
+//                                         case PIN_TYPE_BUS:
+//                                         {
+//                                             if ( !IOServ_Bus.init(name, pin_num, pin_count, desc) )
+//                                             {
+//                                                 parsing = false;
+//                                             }
+//                                             // if (pin_count)
+//                                             // {
+//                                             //     bool is_first = true;
+//                                             //     printf("%s: BUS[", __func__);
+//                                             //     for (int i = 0; i < pin_count; ++i)
+//                                             //     {
+//                                             //         printf("%s%d", is_first ? "" : ", ", pin_num[i]);
+//                                             //         is_first = false;
+//                                             //     }
+//                                             //     printf("]\n");
+
+//                                             //     if ( !io_device_init_bus(name, pin_num, pin_count, desc) )
+//                                             //     {
+//                                             //         parsing = false;
+//                                             //     }
+//                                             // }
+//                                             // else  { POST_ERROR("BUS must have at least one pin!\n"); result = false; break; }
+//                                             break;
+//                                         }
+//                                         case PIN_TYPE_LED:
+//                                         {
+//                                             if ( !IOServ_Led.init(name, pin_num, pin_count, desc) )
+//                                             {
+//                                                 parsing = false;
+//                                             }
+//                                             // if (pin_count)
+//                                             // {
+//                                             //     bool is_first = true;
+//                                             //     printf("%s: LED[", __func__);
+//                                             //     for (int i = 0; i < pin_count; ++i)
+//                                             //     {
+//                                             //         printf("%s%d", is_first ? "" : ", ", pin_num[i]);
+//                                             //         is_first = false;
+//                                             //     }
+//                                             //     printf("]\n");
+
+//                                             //     if ( !io_device_init_led(name, pin_num, desc) )
+//                                             //     {
+//                                             //         parsing = false;
+//                                             //     }
+//                                             // }
+//                                             // else  { POST_ERROR("LED must have at least one pin!"); result = false; break; }
+//                                             break;
+//                                         }
+//                                     }
+
+
+
+================================================================================
+FILE: config.h
+================================================================================
+
+// File: config.h
+
+#ifndef CONFIG_H
+#define CONFIG_H
+
+extern char* Config_File(void);
+
+extern bool Load_Config(void);
+extern int Save_Config(const char* str);
+extern bool Process_Config(const char* configp, bool apply_config);
+
+#define CONFIG_FILE_MAX_LEN (4 * 1024)   // 4 sectors of flash for config file.
+
+// Configuration buffer format
+//
+// Line format rules:
+//
+// - Every line ends with '\n'.
+// - Every line begins with a non‑space ASCII character.
+// - Fields are separated by one or more spaces or tabs.
+// - Leading or trailing whitespace is allowed only where the parser
+//   currently skips it (skip_space).
+// - Mixed whitespace (space + tab) is allowed.
+// - Empty lines are not allowed.
+// - All characters must be ASCII (0x00–0x7F).
+//
+// Line 1: BLE header
+//
+//   Must begin with "BLE", followed by:
+//     - item count (decimal integer)
+//     - checksum (decimal integer)
+//
+//   The checksum is computed over all subsequent characters,
+//   including whitespace and newline characters.
+//
+// Line 2: ADV header
+//
+//   Must begin with "ADV", followed by the device name.
+//
+//   Device name rules (as implemented):
+//     - Single field (no spaces or tabs).
+//     - First character must be alphabetic (A–Z, a–z).
+//     - Subsequent characters must be alphanumeric (A–Z, a–z, 0–9)
+//       or underscore ('_').
+//
+// Remaining lines: configuration items
+//
+//   If a line begins with "PIN", it defines a pin configuration:
+//
+//       - next field: pin number (decimal integer)
+//       - next field: pin type (IN, OUT, PWM)
+//       - next field: pin name (single field, no spaces or tabs)
+//                      first char alphabetic, rest alphanumeric or '_'
+//       - remainder of the line: pin description
+//         (may contain spaces or tabs; may be empty)
+//         description ends at the newline character
+//
+//   Pin types:
+//       IN   = GPIO input
+//       OUT  = GPIO output
+//       PWM  = PWM output
+//
+// Additional notes:
+//
+//   - Lines must not exceed the maximum buffer size.
+//   - Unknown keywords must be rejected as errors.
+//   - The parser stops on the first error and reports it.
+//   - Whitespace between fields is flexible because skip_space()
+//     consumes any number of spaces or tabs.
+//   - Description text is accepted exactly as-is until '\n'.// Configuration buffer format
+
+#endif // CONFIG_H
+
+
+// End of file: config.h
+
+
+
+================================================================================
+FILE: debug.c
+================================================================================
+
+// File: debug.c
+
+#include "common.h"
+
+// Runtime debug controls, read by the DBG() macro on both cores.
+// Mask: which categories are enabled (DEBUG_RESULTS, DEBUG_BLESERVICE, ...).
+// Level: verbosity threshold; messages above it are suppressed.
+// Initial values come from the build; the shell can change them at runtime.
+PUBLIC volatile uint32_t Debug_Mask  = DEBUG_MASK_INITIAL;
+PUBLIC volatile uint32_t Debug_Level = DEBUG_LEVEL_INITIAL;
+
+
+// End file: debug.c
+
+
+================================================================================
+FILE: debug.h
+================================================================================
+
+// File: debug.h
+
+#ifndef DEBUG_H
+#define DEBUG_H
+
+#include <stdio.h>
+
+extern volatile uint32_t Debug_Mask;
+extern volatile uint32_t Debug_Level;
+
+#define DEBUG_PRINTF     BIT(0)
+#define DEBUG_BUSY       BIT(1)
+#define DEBUG_BLOB       BIT(2)
+#define DEBUG_BALLOC     BIT(3)
+#define DEBUG_PARSER     BIT(4)
+#define DEBUG_CONFIG     BIT(5)
+#define DEBUG_SCENES     BIT(6)
+#define DEBUG_BLUETOOTH  BIT(7)
+#define DEBUG_BLESERVICE BIT(8)
+#define DEBUG_LEXER_DUMP BIT(9)
+#define DEBUG_COMMAND    BIT(10)
+#define DEBUG_RESULTS    BIT(11)
+#define DEBUG_WATCH      BIT(12)
+#define DEBUG_VARIABLE   BIT(13)
+#define DEBUG_NOTIFY     BIT(14)
+
+#define DEBUG_ALL ((uint32_t)(-1))
+
+#ifdef USE_DEBUG
+#define D(m, x) do {if (((m) & Debug_Mask) == (m)) {x;}} while (0)
+#define DBG(p, m, fmt, ...) do {if ((((m) & Debug_Mask) == (m)) && (Debug_Level) > (p)) {printf("%s:"fmt, __func__, ##__VA_ARGS__);}} while (0)
+#else
+#define D(m, x)
+#define DBG(p, m, fmt, ...)
+#endif
+
+#endif // DEBUG_H
+
+// EndFile: debug.h
+
+
+
+================================================================================
+FILE: globmatch.c
+================================================================================
+
+// Filename: globmatch.c
+
+#include "common.h"
+#include "globmatch.h"
+
+#include <ctype.h>
+
+
+PRIVATE int ch_eq(char a, char b, int flags)
+{
+    if (flags & FNM_CASEFOLD) {
+        a = (char)tolower((unsigned char)a);
+        b = (char)tolower((unsigned char)b);
+    }
+    return a == b;
+}
+
+
+PUBLIC int globmatch(const char *pat, const char *str, int flags)
+{
+    while (*pat) 
+    {
+        if (*pat == '*') 
+        {
+            while (*pat == '*') { ++pat; }
+
+            if (*pat == '\0') { return 0; }
+
+            while (*str) 
+            {
+                if (globmatch(pat, str, flags) == 0) { return 0; }
+                ++str;
+            }
+            return FNM_NOMATCH;
+        }
+
+        if (*pat == '?') 
+        {
+            if (*str == '\0') { return FNM_NOMATCH; }
+            ++pat;    ++str;
+            continue;
+        }
+
+        if (*str == '\0') { return FNM_NOMATCH; }
+
+        if (!ch_eq(*pat, *str, flags))  { return FNM_NOMATCH; }
+
+        ++pat;    ++str;
+    }
+
+    return (*str == '\0') ? 0 : FNM_NOMATCH;
+}
+
+
+// EndFile: globmatch.c
+
+
+
+================================================================================
+FILE: globmatch.h
+================================================================================
+
+// File: globmatch.h
+
+#ifndef GLOBMATCH_H
+#define GLOBMATCH_H
+
+#define FNM_NOMATCH 1
+#define FNM_CASEFOLD 0x01
+
+int globmatch(const char *pattern, const char *string, int flags);
+
+#endif // GLOBMATCH_H
+
+// End of file: globmatch.h
+
+
+
+================================================================================
+FILE: hashtab.c
+================================================================================
+
+// File: hashtab.c
+//
+// String hash table with STABLE handles.
+//
+//   entries[]  dense array; the entry's position IS the NAME (slot 0 is reserved so
+//              0 can mean "not found").  Growing entries[] never moves a NAME.
+//   index[]    open-addressed (linear probe) table of uint16 entry numbers.
+//              Only this table is rehashed on growth; NAMEs are untouched.
+//              0 = empty, IDX_TOMB = deleted.
+//
+// Load is measured on index slots in use INCLUDING tombstones, and a rebuild
+// (which drops tombstones) is triggered at 75%, so insert/remove churn can't
+// degrade lookups.
+//
+// Locking:
+//   All table state is protected by one lock per table.  Select at build time:
+//     (default)         Pico SDK mutex_t: IRQs stay enabled, may block, and works
+//                       across both cores.  Not usable from an ISR - which is fine,
+//                       since Lookup(update)/Remove call malloc/free and so can't
+//                       run in an ISR anyway.
+//     HASH_LOCK_CS      Pico SDK critical_section_t (spin lock + IRQs off).  Only
+//                       choose this for very small tables: a rebuild can touch up to
+//                       65536 slots with interrupts disabled.
+//     HASH_LOCK_NONE    No locking (single-threaded / host builds).
+//   Notes:
+//     - Remove() frees the key string after the lock is released.
+//     - Hash__Terminate() requires that no other thread is using the table.
+//     - Hash__Get_Value()/Hash__Set_Value() lock only the table; the pointed-to
+//       value is the caller's to protect.
+
+#include "common.h"
+#include "hashtab.h"
+
+#include <limits.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MIN_NAMES       32u
+#define MAX_NAME        ((size_t)SHRT_MAX)      // highest valid NAME / entry number
+#define MIN_INDEX       64u                     // index sizes are powers of two
+#define MAX_INDEX       65536u
+#define IDX_EMPTY       0u
+#define IDX_TOMB        0xFFFFu                 // can't collide: entry numbers <= SHRT_MAX
+
+
+/* ---------------------------------------------
+ * Lock abstraction
+ * --------------------------------------------- */
+
+#if defined(HASH_LOCK_NONE)
+
+typedef int hash_lock_t;
+#define HASH_LOCK_INIT(l)    ((void)(l))
+#define HASH_LOCK_ENTER(l)   ((void)(l))
+#define HASH_LOCK_EXIT(l)    ((void)(l))
+#define HASH_LOCK_DEINIT(l)  ((void)(l))
+
+#elif defined(HASH_LOCK_CS)
+
+#include "pico/critical_section.h"
+
+typedef critical_section_t hash_lock_t;
+#define HASH_LOCK_INIT(l)    critical_section_init(l)
+#define HASH_LOCK_ENTER(l)   critical_section_enter_blocking(l)
+#define HASH_LOCK_EXIT(l)    critical_section_exit(l)
+#define HASH_LOCK_DEINIT(l)  critical_section_deinit(l)
+
+#else   /* default: mutex */
+
+#include "pico/mutex.h"
+
+typedef mutex_t hash_lock_t;
+#define HASH_LOCK_INIT(l)    mutex_init(l)
+#define HASH_LOCK_ENTER(l)   mutex_enter_blocking(l)
+#define HASH_LOCK_EXIT(l)    mutex_exit(l)
+#define HASH_LOCK_DEINIT(l)  ((void)(l))
+
+#endif
+
+
+typedef struct
+{
+    char*    key;           // owned string; NULL => entry is free
+    void*    value;         // user payload
+    uint32_t hash;          // cached, so rebuilds and compares are cheap
+    uint16_t next_free;     // free-entry stack link (valid only while free)
+
+} entry_t;
+
+struct hash_table
+{
+    hash_lock_t lock;
+
+    entry_t*  entries;
+    size_t    entry_cap;    // allocated slots (including slot 0)
+    size_t    high;         // highest entry number ever handed out
+    uint16_t  free_head;    // top of free-entry stack, 0 if empty
+    size_t    count;        // live keys
+
+    uint16_t* index;
+    size_t    index_cap;    // power of two
+    size_t    index_used;   // live + tombstones
+};
+
+
+PRIVATE uint32_t hash_str(const char* s)
+{
+    uint32_t h = 2166136261u;                   // FNV-1a
+
+    while (*s != '\0') { h = (h ^ (unsigned char)*s++) * 16777619u; }
+
+    h ^= h >> 16;                               // murmur3 finalizer: good low bits for masking
+    h *= 0x85ebca6bu;
+    h ^= h >> 13;
+    h *= 0xc2b2ae35u;
+    h ^= h >> 16;
+
+    return h;
+}
+
+
+PRIVATE size_t index_size_for(size_t keys)      // smallest power of two giving <= 50% load
+{
+    size_t want = keys * 2u;
+    size_t cap  = MIN_INDEX;
+
+    while (cap < want && cap < MAX_INDEX) { cap <<= 1; }
+
+    return cap;
+}
+
+
+/* Rebuild the index at new_cap from the live entries (drops all tombstones).
+ * Entry numbers, and therefore NAMEs, are not affected. */
+PRIVATE bool index_rebuild(hash_table_t* ht, size_t new_cap)
+{
+    uint16_t* idx = calloc(new_cap, sizeof(*idx));
+    if (!idx) { return false; }
+
+    const size_t mask = new_cap - 1u;
+
+    for (size_t id = 1u; id <= ht->high; ++id)
+    {
+        const entry_t* e = &ht->entries[id];
+
+        if (e->key)
+        {
+            size_t i = e->hash & mask;
+            while (idx[i] != IDX_EMPTY) { i = (i + 1u) & mask; }
+            idx[i] = (uint16_t)id;
+        }
+    }
+
+    free(ht->index);
+    ht->index      = idx;
+    ht->index_cap  = new_cap;
+    ht->index_used = ht->count;
+    return true;
+}
+
+
+/* Make sure one more index slot can be used.  Returns false only if there is no room. */
+PRIVATE bool index_make_room(hash_table_t* ht)
+{
+    if ((ht->index_used + 1u) * 4u <= ht->index_cap * 3u) { return true; }
+
+    if (index_rebuild(ht, index_size_for(ht->count + 1u))) { return true; }
+
+    return ht->index_used + 1u < ht->index_cap;     // rebuild failed (OOM): usable while a free slot remains
+}
+
+
+/* Get an unused entry number (1..MAX_NAME), growing entries[] if needed. 0 = full / OOM. */
+PRIVATE uint16_t entry_alloc(hash_table_t* ht)
+{
+    if (ht->free_head)
+    {
+        uint16_t id = ht->free_head;
+        ht->free_head = ht->entries[id].next_free;
+        return id;
+    }
+
+    if (ht->high >= MAX_NAME) { return 0; }
+
+    if (ht->high + 1u >= ht->entry_cap)             // need slot number high+1
+    {
+        size_t new_cap = ht->entry_cap * 2u;
+        if (new_cap > MAX_NAME + 1u) { new_cap = MAX_NAME + 1u; }
+
+        entry_t* ne = realloc(ht->entries, new_cap * sizeof(*ne));
+        if (!ne) { return 0; }
+
+        memset(ne + ht->entry_cap, 0, (new_cap - ht->entry_cap) * sizeof(*ne));
+        ht->entries   = ne;
+        ht->entry_cap = new_cap;
+    }
+
+    return (uint16_t)(++ht->high);
+}
+
+
+PRIVATE void entry_release(hash_table_t* ht, uint16_t id)
+{
+    entry_t* e = &ht->entries[id];
+
+    e->key       = NULL;
+    e->value     = NULL;
+    e->next_free = ht->free_head;
+    ht->free_head = id;
+}
+
+
+/* Insert a key known to be absent. */
+PRIVATE NAME insert_new(hash_table_t* ht, const char* key, uint32_t h)
+{
+    if (ht->count >= MAX_NAME) { return 0; }
+    if (!index_make_room(ht))  { return 0; }
+
+    size_t len = strlen(key) + 1u;
+    char* owned = malloc(len);
+    if (!owned) { return 0; }
+    memcpy(owned, key, len);
+
+    uint16_t id = entry_alloc(ht);
+    if (!id) { free(owned); return 0; }
+
+    entry_t* e = &ht->entries[id];
+    e->key   = owned;
+    e->value = NULL;
+    e->hash  = h;
+
+    const size_t mask = ht->index_cap - 1u;
+    size_t i = h & mask;
+
+    while (ht->index[i] != IDX_EMPTY && ht->index[i] != IDX_TOMB) { i = (i + 1u) & mask; }
+
+    if (ht->index[i] == IDX_EMPTY) { ++ht->index_used; }    // reusing a tombstone doesn't add load
+
+    ht->index[i] = id;
+    ++ht->count;
+    return (NAME)id;
+}
+
+
+PRIVATE bool valid_name(const hash_table_t* ht, NAME name)
+{
+    return ht && name > 0 && (size_t)name <= ht->high && ht->entries[name].key != NULL;
+}
+
+
+PUBLIC hash_table_t* Hash__Initialize(NAME num_names)
+{
+    size_t n = (num_names < (NAME)MIN_NAMES) ? MIN_NAMES : (size_t)num_names;
+    if (n > MAX_NAME) { n = MAX_NAME; }
+
+    hash_table_t* ht = calloc(1u, sizeof(*ht));
+    if (!ht) { return NULL; }
+
+    ht->entry_cap = n + 1u;
+    ht->entries   = calloc(ht->entry_cap, sizeof(*ht->entries));
+    ht->index_cap = index_size_for(n);
+    ht->index     = calloc(ht->index_cap, sizeof(*ht->index));
+
+    if (!ht->entries || !ht->index)
+    {
+        free(ht->entries);
+        free(ht->index);
+        free(ht);
+        return NULL;
+    }
+
+    HASH_LOCK_INIT(&ht->lock);
+
+    return ht;
+}
+
+
+PUBLIC void Hash__Terminate(hash_table_t* ht)
+{
+    if (!ht) { return; }
+
+    HASH_LOCK_DEINIT(&ht->lock);        // caller guarantees no concurrent use
+
+    if (ht->entries)
+    {
+        for (size_t id = 1u; id <= ht->high; ++id) { free(ht->entries[id].key); }
+        free(ht->entries);
+    }
+
+    free(ht->index);
+    free(ht);
+}
+
+
+PRIVATE NAME lookup_unlocked(hash_table_t* ht, const char* key, bool update)
+{
+    const uint32_t h    = hash_str(key);
+    const size_t   mask = ht->index_cap - 1u;
+    size_t i = h & mask;
+
+    for (size_t probed = 0; probed < ht->index_cap; ++probed)
+    {
+        uint16_t v = ht->index[i];
+
+        if (v == IDX_EMPTY) { break; }
+
+        if (v != IDX_TOMB)
+        {
+            const entry_t* e = &ht->entries[v];
+
+            if (e->hash == h && strcmp(e->key, key) == 0) { return (NAME)v; }
+        }
+
+        i = (i + 1u) & mask;
+    }
+
+    return update ? insert_new(ht, key, h) : 0;
+}
+
+
+PUBLIC NAME Hash__Lookup(hash_table_t* ht, const char* key, bool update)
+{
+    if (!ht || !key) { return 0; }
+
+    HASH_LOCK_ENTER(&ht->lock);
+    NAME name = lookup_unlocked(ht, key, update);
+    HASH_LOCK_EXIT(&ht->lock);
+
+    return name;
+}
+
+
+/* Returns the key string to free (after unlocking), or NULL if nothing was removed. */
+PRIVATE char* remove_unlocked(hash_table_t* ht, NAME name)
+{
+    if (!valid_name(ht, name)) { return NULL; }
+
+    entry_t*     e    = &ht->entries[name];
+    const size_t mask = ht->index_cap - 1u;
+    size_t i = e->hash & mask;
+
+    size_t probed = 0;
+    while (probed < ht->index_cap && ht->index[i] != (uint16_t)name)
+    {
+        if (ht->index[i] == IDX_EMPTY) { return NULL; }     // inconsistent table: leave it alone
+        i = (i + 1u) & mask;
+        ++probed;
+    }
+    if (probed >= ht->index_cap) { return NULL; }
+
+    if (ht->index[(i + 1u) & mask] == IDX_EMPTY)            // end of a probe chain: no tombstone needed
+    {
+        ht->index[i] = IDX_EMPTY;
+        --ht->index_used;
+    }
+    else
+    {
+        ht->index[i] = IDX_TOMB;
+    }
+
+    char* key = e->key;
+    entry_release(ht, (uint16_t)name);
+    --ht->count;
+    return key;
+}
+
+
+PUBLIC void Hash__Remove(hash_table_t* ht, NAME name)
+{
+    if (!ht) { return; }
+
+    HASH_LOCK_ENTER(&ht->lock);
+    char* key = remove_unlocked(ht, name);
+    HASH_LOCK_EXIT(&ht->lock);
+
+    free(key);                                              // outside the lock
+}
+
+
+PUBLIC void* Hash__Set_Value(hash_table_t* ht, NAME name, void* ptr)
+{
+    if (!ht) { return NULL; }
+
+    void* old = NULL;
+
+    HASH_LOCK_ENTER(&ht->lock);
+    if (valid_name(ht, name))
+    {
+        old = ht->entries[name].value;
+        ht->entries[name].value = ptr;
+    }
+    HASH_LOCK_EXIT(&ht->lock);
+
+    return old;
+}
+
+
+PUBLIC void* Hash__Get_Value(hash_table_t* ht, NAME name)
+{
+    if (!ht) { return NULL; }
+
+    void* value = NULL;
+
+    HASH_LOCK_ENTER(&ht->lock);
+    if (valid_name(ht, name)) { value = ht->entries[name].value; }
+    HASH_LOCK_EXIT(&ht->lock);
+
+    return value;
+}
+
+
+// End of file: hashtab.c
+
+
+
+================================================================================
+FILE: hashtab.h
+================================================================================
+
+// File: hashtab.h
+//
+// String -> NAME hash table.  A NAME is a small, STABLE handle (1..SHRT_MAX) for an
+// interned key: it never changes while the key stays in the table, even when the
+// table grows.  0 means "not found / failure".
+//
+// - Keys are copied (owned by the table).  Values are plain pointers owned by the
+//   caller; the table never frees them (not on Remove, not on Terminate).
+// - Removed NAMEs are recycled by later inserts, so don't keep a NAME after removing it.
+// - Thread/core safe: each call takes a per-table lock (build options HASH_LOCK_CS /
+//   HASH_LOCK_NONE, see hashtab.c; default is a Pico SDK mutex, so not callable from
+//   an ISR).  Values are the caller's to protect.  Hash__Terminate() must not race
+//   with any other call on the same table.
+
+#ifndef HASHTAB_H
+#define HASHTAB_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+typedef signed short NAME;
+
+typedef struct hash_table hash_table_t;     // opaque
+
+// num_names is the expected number of keys (a hint; the table grows as needed,
+// up to SHRT_MAX keys).  Returns NULL on allocation failure.
+hash_table_t* Hash__Initialize(NAME num_names);
+void          Hash__Terminate(hash_table_t* ht);
+
+// Find key.  If missing and update is true, insert it (value NULL).
+// Returns the NAME, or 0 if not found / table full / out of memory.
+NAME          Hash__Lookup(hash_table_t* ht, const char* string, bool update);
+
+// Remove a key and release its NAME.  The value pointer is NOT freed.
+void          Hash__Remove(hash_table_t* ht, NAME name);
+
+// Set returns the previous value; Get returns the current value.
+// Both return NULL for an invalid NAME (so NULL is also a legal stored value).
+void*         Hash__Set_Value(hash_table_t* ht, NAME name, void* ptr);
+void*         Hash__Get_Value(hash_table_t* ht, NAME name);
+
+#endif // HASHTAB_H
+
+// End of file: hashtab.h
+
+
+
+================================================================================
+FILE: heap.c
+================================================================================
+
+// File: heap.c
+//
+// Compact best-fit heap with an address-ordered, coalescing free list.
+// Blocks are addressed by byte offset (HEAP) into one buffer; offset 0 means "none".
+//
+// Layout rules:
+//   - Every block offset and every block length is a multiple of HEAP_ALIGN (8).
+//   - A free block starts with an 8-byte header { uint32 size; uint32 next; }.
+//     Used blocks have NO header; the caller passes the length back to Heap_Delete().
+//   - Invariant: no free-list block ends at 'top' (a free tail is absorbed into 'top').
+//   - Every free-list walk validates each node (range, alignment, size, ordering), so a
+//     corrupted list is reported instead of causing out-of-range reads/writes or loops.
+//
+// Locking:
+//   All heap state (top, freelist, free headers) is protected by one lock per heap.
+//   Select the backend at build time:
+//     (default)         Pico SDK critical_section_t - spin lock + IRQs off on this core.
+//                       Safe from both cores AND from IRQ/async-context callbacks.
+//                       Critical sections are short and bounded: no memcpy/memset of
+//                       user data, no printf, and no POST_ERROR is done while locked.
+//     HEAP_LOCK_MUTEX   Pico SDK mutex_t. IRQs stay enabled but NOT usable from an ISR.
+//     HEAP_LOCK_NONE    No locking (single-threaded / host builds).
+//   Notes:
+//     - critical_section_init() claims one hardware spin lock per heap instance.
+//     - Heap_Terminate() requires that no other thread is using the heap.
+//     - Heap_Dump() is a diagnostic: it never holds the lock while printing, so the
+//       output is not an atomic snapshot if other threads are allocating.
+ 
+#include "common.h"
+#include "heap.h"
+ 
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
+#include <stdbool.h>
+ 
+#include "error.h"
+ 
+#define HEAP_ALIGN      8u
+#define MIN_HEAP_SIZE   8u          // == size of the free header
+ 
+ 
+/* ---------------------------------------------
+ * Lock abstraction
+ * --------------------------------------------- */
+ 
+#if defined(HEAP_LOCK_NONE)
+ 
+typedef int heap_lock_t;
+#define HEAP_LOCK_INIT(l)    ((void)(l))
+#define HEAP_LOCK_ENTER(l)   ((void)(l))
+#define HEAP_LOCK_EXIT(l)    ((void)(l))
+#define HEAP_LOCK_DEINIT(l)  ((void)(l))
+ 
+#elif defined(HEAP_LOCK_MUTEX)
+ 
+#include "pico/mutex.h"
+ 
+typedef mutex_t heap_lock_t;
+#define HEAP_LOCK_INIT(l)    mutex_init(l)
+#define HEAP_LOCK_ENTER(l)   mutex_enter_blocking(l)
+#define HEAP_LOCK_EXIT(l)    mutex_exit(l)
+#define HEAP_LOCK_DEINIT(l)  ((void)(l))
+ 
+#else   /* default: critical section */
+ 
+#include "pico/critical_section.h"
+ 
+typedef critical_section_t heap_lock_t;
+#define HEAP_LOCK_INIT(l)    critical_section_init(l)
+#define HEAP_LOCK_ENTER(l)   critical_section_enter_blocking(l)
+#define HEAP_LOCK_EXIT(l)    critical_section_exit(l)
+#define HEAP_LOCK_DEINIT(l)  critical_section_deinit(l)
+ 
+#endif
+ 
+ 
+struct heap_manager
+{
+    heap_lock_t lock;
+    uint8_t    *buf;
+    HEAP        total;      // size of buf in bytes
+    HEAP        top;        // first never-used offset (starts at HEAP_ALIGN; 0 is "null")
+    HEAP        freelist;   // offset of first free block, 0 if none (sorted by address)
+};
+ 
+typedef struct heap_manager heap_manager;
+ 
+ 
+
+PRIVATE void report(heap_status st)
+{
+    switch (st)
+    {
+        case HEAP_ERR_CORRUPT:     POST_ERROR("Heap freelist corrupt");                  break;
+        case HEAP_ERR_BAD_LEN:     POST_ERROR("Heap_Delete: bad length");                break;
+        case HEAP_ERR_DOUBLE_FREE: POST_ERROR("Heap_Delete: double free or overlap");    break;
+        default: break;
+    }
+}
+ 
+ 
+/* ---------------------------------------------
+ * Free-block header { uint32 size; uint32 next; } access.
+ * memcpy: no alignment or strict-aliasing assumptions.
+ * --------------------------------------------- */
+ 
+#define FH_SIZE_OFF  0u
+#define FH_NEXT_OFF  4u
+ 
+PRIVATE inline HEAP rd32(const uint8_t *p)
+{
+    uint32_t v;
+    memcpy(&v, p, sizeof v);
+    return v;
+}
+ 
+PRIVATE inline void wr32(uint8_t *p, HEAP v)
+{
+    uint32_t t = v;
+    memcpy(p, &t, sizeof t);
+}
+ 
+PRIVATE inline HEAP free_size(const uint8_t *base, HEAP idx) { return rd32(base + idx + FH_SIZE_OFF); }
+PRIVATE inline HEAP free_next(const uint8_t *base, HEAP idx) { return rd32(base + idx + FH_NEXT_OFF); }
+ 
+PRIVATE inline void free_set_next(uint8_t *base, HEAP idx, HEAP next)
+{
+    wr32(base + idx + FH_NEXT_OFF, next);
+}
+ 
+PRIVATE inline void free_set(uint8_t *base, HEAP idx, HEAP size, HEAP next)
+{
+    wr32(base + idx + FH_SIZE_OFF, size);
+    wr32(base + idx + FH_NEXT_OFF, next);
+}
+ 
+ 
+/* Validate a free-list node BEFORE trusting its header.  CALLER HOLDS THE LOCK.
+ * The node must lie in the carved-out region, be aligned, and have a sane size.
+ * (The header read itself is safe: cur < top <= total and top - cur >= 8 is checked first.) */
+PRIVATE bool node_ok(const heap_manager *hm, HEAP cur)
+{
+    if (cur < HEAP_ALIGN || (cur & (HEAP_ALIGN - 1u)) || cur >= hm->top) { return false; }
+    if (hm->top - cur < MIN_HEAP_SIZE)                                   { return false; }
+ 
+    HEAP size = free_size(hm->buf, cur);
+ 
+    return size >= MIN_HEAP_SIZE && !(size & (HEAP_ALIGN - 1u)) && size <= hm->top - cur;
+}
+ 
+ 
+/* ---------------------------------------------
+ * Initialization
+ * --------------------------------------------- */
+ 
+PUBLIC heap_manager_t *Heap_Init(HEAP total_size)
+{
+    if (total_size < 2u * HEAP_ALIGN) { return NULL; }
+ 
+    heap_manager *h = calloc(1, sizeof(*h));
+    if (!h) { return NULL; }
+ 
+    h->buf = calloc(1, total_size);     // calloc result is suitably aligned for HEAP_ALIGN
+    if (!h->buf)
+    {
+        free(h);
+        return NULL;
+    }
+ 
+    h->total    = total_size;
+    h->top      = HEAP_ALIGN;           // offset 0 reserved as "null"
+    h->freelist = 0;
+ 
+    HEAP_LOCK_INIT(&h->lock);
+ 
+    return h;
+}
+ 
+/* Caller must guarantee no other thread is inside (or will enter) this heap. */
+PUBLIC void Heap_Terminate(heap_manager_t *h)
+{
+    if (!h) { return; }
+ 
+    heap_manager *hm = h;
+ 
+    HEAP_LOCK_DEINIT(&hm->lock);
+    free(hm->buf);
+    free(hm);
+}
+ 
+ 
+/* ---------------------------------------------
+ * Length normalization: round up to HEAP_ALIGN, minimum MIN_HEAP_SIZE.
+ * Returns 0 on overflow.
+ * --------------------------------------------- */
+ 
+PRIVATE HEAP round_len(HEAP len)
+{
+    if (len > UINT32_MAX - (HEAP_ALIGN - 1u)) { return 0; }
+ 
+    len = (len + (HEAP_ALIGN - 1u)) & ~(HEAP_ALIGN - 1u);
+ 
+    if (len < MIN_HEAP_SIZE) { len = MIN_HEAP_SIZE; }
+ 
+    return len;
+}
+ 
+ 
+/* ---------------------------------------------
+ * Best-fit search.  CALLER HOLDS THE LOCK.  'len' must already be normalized.
+ * Returns 0 if no free block fits (not an error) or if the list is corrupt (*st set).
+ *
+ * All sizes are multiples of HEAP_ALIGN, so a split remainder is either 0 or
+ * >= MIN_HEAP_SIZE: it is always split when non-zero, and nothing is ever leaked.
+ * --------------------------------------------- */
+ 
+PRIVATE HEAP search_free(heap_manager *hm, HEAP len, heap_status *st)
+{
+    HEAP best      = 0;
+    HEAP best_size = UINT32_MAX;
+    HEAP best_prev = 0;
+ 
+    HEAP prev = 0;
+    HEAP cur  = hm->freelist;
+ 
+    while (cur)
+    {
+        if (!node_ok(hm, cur)) { *st = HEAP_ERR_CORRUPT; return 0; }
+ 
+        HEAP size = free_size(hm->buf, cur);
+        HEAP next = free_next(hm->buf, cur);
+ 
+        if (size >= len && size < best_size)
+        {
+            best      = cur;
+            best_size = size;
+            best_prev = prev;
+ 
+            if (size == len) { break; }         // exact fit, can't do better
+        }
+ 
+        if (next && next <= cur) { *st = HEAP_ERR_CORRUPT; return 0; }      // must ascend: also stops loops
+ 
+        prev = cur;
+        cur  = next;
+    }
+ 
+    if (!best) { return 0; }
+ 
+    HEAP leftover = best_size - len;
+    HEAP next     = free_next(hm->buf, best);
+ 
+    /* The loop may have stopped early (exact fit) before checking best's successor.
+     * Never splice an unvalidated link into the list. */
+    if (next && (next <= best || !node_ok(hm, next))) { *st = HEAP_ERR_CORRUPT; return 0; }
+ 
+    if (leftover >= MIN_HEAP_SIZE)
+    {
+        HEAP newblk = best + len;
+ 
+        free_set(hm->buf, newblk, leftover, next);
+ 
+        if (best_prev) { free_set_next(hm->buf, best_prev, newblk); }
+        else           { hm->freelist = newblk; }
+    }
+    else
+    {
+        if (best_prev) { free_set_next(hm->buf, best_prev, next); }
+        else           { hm->freelist = next; }
+    }
+ 
+    return best;
+}
+ 
+ 
+/* ---------------------------------------------
+ * Allocation
+ *
+ *   len > 0            : allocate len bytes (rounded up); copy len bytes from src if src != NULL
+ *   len == 0, src      : allocate strlen(src)+1 bytes and copy the string
+ *   len == 0, no src   : allocate the minimum block, zeroed
+ * Returns the block offset, or 0 on failure.
+ *
+ * The block is reserved under the lock; the (possibly large) copy/zero-fill is done
+ * after unlocking, which is safe because the block is no longer reachable by the heap.
+ * --------------------------------------------- */
+ 
+PUBLIC HEAP Heap_Alloc(heap_manager_t *h, HEAP len, const void *src)
+{
+    heap_manager *hm = h;
+    if (!hm) { return 0; }
+ 
+    HEAP copy_len = len;
+    if (copy_len == 0 && src) { copy_len = (HEAP)strlen(src) + 1u; }
+ 
+    HEAP blk = round_len(copy_len);
+    if (!blk) { return 0; }
+ 
+    heap_status st = HEAP_OK;
+ 
+    HEAP_LOCK_ENTER(&hm->lock);
+ 
+    HEAP idx = search_free(hm, blk, &st);
+ 
+    if (!idx && st == HEAP_OK && blk <= hm->total - hm->top)    /* allocate from top (overflow-safe) */
+    {
+        idx = hm->top;
+        hm->top += blk;
+    }
+ 
+    HEAP_LOCK_EXIT(&hm->lock);
+ 
+    if (st != HEAP_OK) { report(st); }
+ 
+    if (!idx) { return 0; }
+ 
+    uint8_t *p = hm->buf + idx;                     /* buf is immutable after Heap_Init */
+ 
+    if (src)
+    {
+        memcpy(p, src, copy_len);                   /* never read past the caller's data */
+        memset(p + copy_len, 0, blk - copy_len);
+    }
+    else
+    {
+        memset(p, 0, blk);
+    }
+ 
+    return idx;
+}
+ 
+ 
+/* ---------------------------------------------
+ * Delete / Free.  CALLER HOLDS THE LOCK (delete_unlocked).
+ *
+ * 'len' must match the length used at allocation.  len == 0 means "block holds
+ * a NUL-terminated string" (only valid if it was allocated that way).
+ * --------------------------------------------- */
+ 
+PRIVATE heap_status delete_unlocked(heap_manager *hm, HEAP idx, HEAP len)
+{
+    if (idx < HEAP_ALIGN || (idx & (HEAP_ALIGN - 1u)) || idx >= hm->top) { return HEAP_OK; }
+ 
+    if (len == 0) { len = (HEAP)strnlen((const char *)hm->buf + idx, hm->top - idx) + 1u; }
+ 
+    len = round_len(len);
+ 
+    if (!len || len > hm->top - idx) { return HEAP_ERR_BAD_LEN; }
+ 
+    HEAP end = idx + len;
+ 
+    if (end == hm->top)         /* Case 1: freeing the top block -> shrink heap */
+    {
+        /* Find the last free block (list is address-sorted).  If it now touches the new
+         * top, absorb it.  Do NOT discard the rest of the freelist. */
+        HEAP prev = 0;
+        HEAP cur  = hm->freelist;
+ 
+        while (cur)
+        {
+            if (!node_ok(hm, cur)) { return HEAP_ERR_CORRUPT; }
+ 
+            HEAP next = free_next(hm->buf, cur);
+ 
+            if (!next) { break; }
+            if (next <= cur) { return HEAP_ERR_CORRUPT; }
+ 
+            prev = cur;
+            cur  = next;
+        }
+ 
+        if (cur && cur + free_size(hm->buf, cur) > idx) { return HEAP_ERR_DOUBLE_FREE; }   // overlaps freed block
+ 
+        hm->top = idx;
+ 
+        if (cur && cur + free_size(hm->buf, cur) == idx)
+        {
+            hm->top = cur;
+ 
+            if (prev) { free_set_next(hm->buf, prev, 0); }
+            else      { hm->freelist = 0; }
+        }
+        return HEAP_OK;
+    }
+ 
+    HEAP prev = 0;              /* Case 2: insert into freelist sorted by address */
+    HEAP cur  = hm->freelist;
+ 
+    while (cur && cur < idx)
+    {
+        if (!node_ok(hm, cur)) { return HEAP_ERR_CORRUPT; }
+ 
+        HEAP next = free_next(hm->buf, cur);
+        if (next && next <= cur) { return HEAP_ERR_CORRUPT; }
+ 
+        prev = cur;
+        cur  = next;
+    }
+ 
+    if (cur && !node_ok(hm, cur)) { return HEAP_ERR_CORRUPT; }
+ 
+    if ((prev && prev + free_size(hm->buf, prev) > idx) || (cur && cur < end))
+    {
+        return HEAP_ERR_DOUBLE_FREE;
+    }
+ 
+    HEAP start = idx;
+ 
+    if (prev && prev + free_size(hm->buf, prev) == idx)     /* Coalesce with previous */
+    {
+        start = prev;
+        len  += free_size(hm->buf, prev);
+    }
+ 
+    if (cur && cur == end)                                  /* Coalesce with next */
+    {
+        len += free_size(hm->buf, cur);
+        cur  = free_next(hm->buf, cur);
+    }
+ 
+    free_set(hm->buf, start, len, cur);
+ 
+    if (start != idx) { /* merged into prev; prev is already linked */ }
+    else if (prev)    { free_set_next(hm->buf, prev, idx); }
+    else              { hm->freelist = idx; }
+ 
+    return HEAP_OK;
+}
+ 
+ 
+PUBLIC void Heap_Delete(heap_manager_t *h, HEAP idx, HEAP len)
+{
+    heap_manager *hm = h;
+    if (!hm) { return; }
+ 
+    HEAP_LOCK_ENTER(&hm->lock);
+    heap_status st = delete_unlocked(hm, idx, len);
+    HEAP_LOCK_EXIT(&hm->lock);
+ 
+    if (st != HEAP_OK) { report(st); }
+}
+ 
+ 
+/* ---------------------------------------------
+ * Utility
+ * --------------------------------------------- */
+ 
+PUBLIC HEAP Heap_Member(heap_manager_t *h, void *ptr)
+{
+    heap_manager *hm = h;
+ 
+    if (!hm || !ptr) { return 0; }
+ 
+    uintptr_t base = (uintptr_t)hm->buf;
+    uintptr_t p    = (uintptr_t)ptr;
+ 
+    if (p < base || p - base >= hm->total) { return 0; }
+ 
+    HEAP off = (HEAP)(p - base);
+ 
+    HEAP_LOCK_ENTER(&hm->lock);
+    HEAP top = hm->top;
+    HEAP_LOCK_EXIT(&hm->lock);
+ 
+    if (off < HEAP_ALIGN || off >= top) { return 0; }
+ 
+    return off;
+}
+ 
+ 
+/* Bytes currently allocated = carved-out region minus free blocks.
+ * Returns 0 (and reports) if the free list is corrupt. */
+PUBLIC HEAP Heap_Used(heap_manager_t *h)
+{
+    heap_manager *hm = h;
+    if (!hm) { return 0; }
+ 
+    heap_status st = HEAP_OK;
+    HEAP used = 0;
+ 
+    HEAP_LOCK_ENTER(&hm->lock);
+ 
+    HEAP free_bytes = 0;
+    HEAP cur = hm->freelist;
+ 
+    while (cur)
+    {
+        if (!node_ok(hm, cur)) { st = HEAP_ERR_CORRUPT; break; }
+ 
+        HEAP sz = free_size(hm->buf, cur);
+ 
+        if (free_bytes > hm->top - sz) { st = HEAP_ERR_CORRUPT; break; }    // sum can't exceed the heap
+ 
+        free_bytes += sz;
+ 
+        HEAP next = free_next(hm->buf, cur);
+        if (next && next <= cur) { st = HEAP_ERR_CORRUPT; break; }
+ 
+        cur = next;
+    }
+ 
+    if (st == HEAP_OK)
+    {
+        HEAP allocated = hm->top - HEAP_ALIGN;
+ 
+        if (free_bytes > allocated) { st = HEAP_ERR_CORRUPT; }
+        else                        { used = allocated - free_bytes; }
+    }
+ 
+    HEAP_LOCK_EXIT(&hm->lock);
+ 
+    if (st != HEAP_OK) { report(st); }
+ 
+    return used;
+}
+ 
+ 
+/* Diagnostic dump. Locks only around each small read; printing is done unlocked. */
+PUBLIC void Heap_Dump(const heap_manager_t *h)
+{
+    heap_manager *hm = (heap_manager *)h;       /* lock is mutable state; heap data is only read */
+    if (!hm) { return; }
+ 
+    HEAP_LOCK_ENTER(&hm->lock);
+    HEAP total = hm->total;
+    HEAP top   = hm->top;
+    HEAP fl    = hm->freelist;
+    HEAP_LOCK_EXIT(&hm->lock);
+ 
+    printf("\n=== HEAP ASCII MAP ===\n");
+    printf("Total: %" PRIu32 " bytes\n", (uint32_t)total);
+    printf("Top:   %" PRIu32 "\n", (uint32_t)top);
+    printf("Free:  %" PRIu32 "\n\n", (uint32_t)fl);
+ 
+    for (HEAP cur = 0; cur < top; cur += 16)            /* dump only the used region */
+    {
+        uint8_t line[16];
+        HEAP    n = (top - cur > 16u) ? 16u : (top - cur);
+ 
+        HEAP_LOCK_ENTER(&hm->lock);
+        memcpy(line, hm->buf + cur, n);
+        HEAP_LOCK_EXIT(&hm->lock);
+ 
+        printf("%08" PRIX32 "  ", (uint32_t)cur);
+ 
+        for (HEAP i = 0; i < 16; i++)
+        {
+            if (i < n) { printf("%02X ", line[i]); }
+            else       { printf("   "); }
+        }
+ 
+        printf(" | ");
+ 
+        for (HEAP i = 0; i < 16; i++)
+        {
+            if (i < n) { printf("%c", (line[i] >= 32 && line[i] <= 126) ? line[i] : '.'); }
+            else       { printf(" "); }
+        }
+        printf("\n");
+    }
+ 
+    printf("\n=== FREE LIST ===\n");
+ 
+    HEAP f = fl;
+    HEAP guard = total / MIN_HEAP_SIZE + 1u;            /* list may change between reads */
+ 
+    while (f && guard--)
+    {
+        HEAP size = 0, next = 0;
+        bool ok;
+ 
+        HEAP_LOCK_ENTER(&hm->lock);
+        ok = node_ok(hm, f);                            /* validate before reading the header */
+        if (ok) { size = free_size(hm->buf, f); next = free_next(hm->buf, f); }
+        HEAP_LOCK_EXIT(&hm->lock);
+ 
+        if (!ok) { printf("  (bad free node @ %" PRIu32 ")\n", (uint32_t)f); break; }
+ 
+        printf("Free block @ %" PRIu32 ": size=%" PRIu32 " next=%" PRIu32 "\n",
+               (uint32_t)f, (uint32_t)size, (uint32_t)next);
+ 
+        if (next && next <= f) { printf("  (corrupt or changed during dump)\n"); break; }
+        f = next;
+    }
+ 
+    printf("=======================\n\n");
+}
+ 
+// End of file: heap.c
+ 
+
+
+================================================================================
+FILE: heap.h
+================================================================================
+
+// File: heap.h
+//
+// Offset-based best-fit heap (see heap.c).  Blocks are identified by a HEAP offset
+// into the heap's buffer, not by pointer.  Offset 0 means "none / failure".
+//
+// - All offsets and lengths are multiples of 8; lengths are rounded up (minimum 8).
+// - Heap_Delete() needs the same length that was used for Heap_Alloc().
+// - Thread/core safety: every function takes a per-heap lock (see heap.c for the
+//   HEAP_LOCK_* build options).  Contents of allocated blocks are NOT protected.
+// - Heap_Terminate() must not race with any other call on the same heap.
+
+#pragma once
+
+#include <stdint.h>
+#include <stdbool.h>
+
+typedef uint32_t HEAP;
+ 
+typedef struct heap_manager heap_manager_t;
+
+/* Errors found while locked are reported after the lock is released. */
+typedef enum
+{
+    HEAP_OK = 0,
+    HEAP_ERR_CORRUPT,
+    HEAP_ERR_BAD_LEN,
+    HEAP_ERR_DOUBLE_FREE,
+    HEAP_ERR_FULL,
+
+} heap_status;
+
+bool Heap_Validate(heap_manager_t *h);
+
+#ifdef DEBUG
+#define HEAP_VALIDATE(h) \
+    assert(Heap_Validate(h))
+#else
+#define HEAP_VALIDATE(h) \
+    ((void)0)
+#endif
+
+/* allocator */
+
+heap_manager_t *Heap_Init(HEAP total_size);
+void            Heap_Free(heap_manager_t *h);
+
+HEAP            Heap_Alloc(
+                    heap_manager_t *h,
+                    HEAP len,
+                    const void *src);
+
+void            Heap_Delete(
+                    heap_manager_t *h,
+                    HEAP idx,
+                    HEAP len);
+
+/* utilities */
+
+HEAP            Heap_Member(
+                    heap_manager_t *h,
+                    void *ptr);
+
+void *          Heap_Pointer(
+                    heap_manager_t *h,
+                    HEAP idx);
+
+HEAP            Heap_Used(
+                    heap_manager_t *h);
+
+HEAP            Heap_Available(
+                    heap_manager_t *h);
+
+HEAP            Heap_Total(
+                    heap_manager_t *h);
+
+void            Heap_Dump(
+                    const heap_manager_t *h);
+
+
+                    // End of file: heap.h
+
+
+
+================================================================================
+FILE: malloc_stats.c
+================================================================================
+
+// File: malloc_stats.c
+
+#include "common.h"
+#include "malloc_stats.h"
+
+#include <malloc.h>
+#include <unistd.h>
+
+
+extern char __StackLimit;   // from the SDK linker script (memmap_default.ld)
+
+
+PUBLIC size_t heapstat_free(void) 
+{
+    struct mallinfo mi = mallinfo();
+    size_t untouched = &__StackLimit - (char *)sbrk(0);  // never yet requested from sbrk
+    return untouched + mi.fordblks;                       // + free bytes inside the arena
+}
+
+
+PUBLIC size_t heapstat_used(void) 
+{ 
+    return mallinfo().uordblks; 
+}
+
+
+PUBLIC size_t heapstat_largest(void) 
+{
+    size_t lo = 0, hi = heapstat_free();
+
+    while (lo < hi) 
+    {
+        size_t mid = lo + (hi - lo + 1) / 2;
+        void *p = malloc(mid);
+        if (p) { free(p); lo = mid; } else hi = mid - 1;
+    }
+
+
+    return lo;
+}
+
+
+// EndFile: malloc_stats.c
+
+
+================================================================================
+FILE: malloc_stats.h
+================================================================================
+
+// File: malloc_stats.h
+//
+
+#pragma once
+
+extern size_t heapstat_free(void);
+extern size_t heapstat_used(void);
+extern size_t heapstat_largest(void);
+
+// End of file: malloc_stats.h
+
+

@@ -2,15 +2,17 @@
 
 #include "common.h"
 #include "spsc_queue.h"             // Lock-free single-producer/single-consumer queue between cores.
-#include "conn.h"
 
 #include <hardware/sync.h>
 #include <pico/time.h>
 
-#include <assert.h>
+// #include <assert.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
+
+#include "conn.h"
+
 
 #define BUF_COUNT 32   // Must be a power of 2. A ring holds BUF_COUNT - 1 items.
 #define BUF_SIZE  256
@@ -70,6 +72,7 @@ PRIVATE inline bool free_pop(uint8_t* idx, bool control)
         return false;
     }
 
+    __dmb();    // Order the head check before reading the item.
     *idx = free_list.items[tail];
 
     __dmb();
@@ -132,6 +135,7 @@ PRIVATE bool spsc_pop(spsc_t* q, uint8_t* idx)
 {
     if (q->tail == q->head) { return false; }
 
+    __dmb();    // Order the head check before reading the item.
     *idx = q->items[q->tail];
     __dmb();
     q->tail = (q->tail + 1) & (BUF_COUNT - 1);

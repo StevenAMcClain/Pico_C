@@ -7,13 +7,13 @@
 
 #include "print.h"
 // #include "shell.h"
+#include "nus_service.h"
 
 
 //==========================================================================================================================
 //
 PUBLIC const atom_t* do_print_command(context_t* context, const command_t* cmd, size_t argc, const atom_t* argv)
 {
-    UNUSED(context);
     UNUSED(cmd);
     UNUSED(argc);
 
@@ -32,6 +32,9 @@ PUBLIC const atom_t* do_print_command(context_t* context, const command_t* cmd, 
         {
             Balloc(context->heap, len);
             DBG(0, DEBUG_COMMAND, "%s\n", msg);
+
+            Post_Output(msg, len);     // Actually do the printing.
+
             return Result_CString(context, msg);
         }
     }
