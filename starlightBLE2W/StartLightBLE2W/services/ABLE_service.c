@@ -247,7 +247,7 @@ PRIVATE bool Att_Var_Set(struct variable* var, const atom_t* value)
             if (width == 1 && val > UINT8_MAX)      { return POST_ERROR("Value out of range for '%s'!", att->name); }
             if (width == 2 && val > UINT16_MAX)     { return POST_ERROR("Value out of range for '%s'!", att->name); }
 
-            if (att->type == IOTYPE_PWM && val > 1000) { return POST_ERROR("Value out of range for '%s'!", att->name); }
+            if ((att->type == IOTYPE_PWM || att->type == IOTYPE_SERVO) && val > 1000) { return POST_ERROR("Value out of range for '%s'!", att->name); }
 
             uint8_t bytes[4] = { val, val >> 8, val >> 16, val >> 24 };
         
@@ -335,6 +335,7 @@ PUBLIC const ioserv_function_t* io_service_get_device(IOTYPE type)
         &IOServ_Output_Bus,   // IOTYPE_BUS,    // 4
         &IOServ_Led,          // IOTYPE_LED,    // 5
         &IOServ_Strip,        // IOTYPE_STRIP,  // 6
+        &IOServ_Servo,        // IOTYPE_SERVO,  // 7
     };
 
     return (type > IOTYPE_NONE && type < IOTYPE_MAX) ? device_list[type] : NULL;
@@ -645,6 +646,7 @@ PUBLIC void Dump_Srvs_List(char** buffp, size_t* buffsizep)
                     case IOTYPE_INPUT:
                     case IOTYPE_OUTPUT:
                     case IOTYPE_PWM:
+                    case IOTYPE_SERVO:
                     {
                         snprintf(buff, buffsize, "pin(%d)", ptr->iohandle);
                         break;

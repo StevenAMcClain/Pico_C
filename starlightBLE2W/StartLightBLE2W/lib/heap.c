@@ -84,6 +84,7 @@ struct heap_manager
     HEAP        total;      // size of buf in bytes
     HEAP        top;        // first never-used offset (starts at HEAP_ALIGN; 0 is "null")
     HEAP        freelist;   // offset of first free block, 0 if none (sorted by address)
+    bool        owns_buf;   // true if Heap_Terminate() must free buf
 };
  
 typedef struct heap_manager heap_manager;
@@ -156,29 +157,35 @@ PRIVATE bool node_ok(const heap_manager *hm, HEAP cur)
  * Initialization
  * --------------------------------------------- */
  
-PUBLIC heap_manager_t *Heap_Init(HEAP total_size)
+PUBLIC heap_manager_t *Heap_Init_At(void *buffer, HEAP total_size)
 {
+    if (!buffer || ((uintptr_t)buffer & (HEAP_ALIGN - 1u))) { return NULL; }
     if (total_size < 2u * HEAP_ALIGN) { return NULL; }
- 
+
     heap_manager *h = calloc(1, sizeof(*h));
     if (!h) { return NULL; }
- 
-    h->buf = calloc(1, total_size);     // calloc result is suitably aligned for HEAP_ALIGN
-    if (!h->buf)
-    {
-        free(h);
-        return NULL;
-    }
- 
+
+    h->buf      = buffer;
     h->total    = total_size;
     h->top      = HEAP_ALIGN;           // offset 0 reserved as "null"
     h->freelist = 0;
- 
+
     HEAP_LOCK_INIT(&h->lock);
- 
+
     return h;
 }
- 
+
+PUBLIC heap_manager_t *Heap_Init(HEAP total_size)
+{
+    void *buf = calloc(1, total_size);  // calloc result is suitably aligned
+    heap_manager *h = Heap_Init_At(buf, total_size);
+
+    if (!h) { free(buf); return NULL; }
+
+    h->owns_buf = true;
+    return h;
+}
+
 /* Caller must guarantee no other thread is inside (or will enter) this heap. */
 PUBLIC void Heap_Terminate(heap_manager_t *h)
 {
@@ -187,7 +194,7 @@ PUBLIC void Heap_Terminate(heap_manager_t *h)
     heap_manager *hm = h;
  
     HEAP_LOCK_DEINIT(&hm->lock);
-    free(hm->buf);
+    if (hm->owns_buf) { free(hm->buf); }
     free(hm);
 }
  
@@ -276,6 +283,13 @@ PRIVATE HEAP search_free(heap_manager *hm, HEAP len, heap_status *st)
 }
  
  
+PUBLIC void *Heap_Pointer(heap_manager_t *h, HEAP idx)
+{
+    if (!h || !idx || idx >= h->total) { return NULL; }
+    return h->buf + idx;                // buf is immutable after initialization
+}
+
+
 /* ---------------------------------------------
  * Allocation
  *
@@ -591,3 +605,5 @@ PUBLIC void Heap_Dump(const heap_manager_t *h)
  
 // End of file: heap.c
  
+
+

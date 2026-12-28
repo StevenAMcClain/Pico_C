@@ -90,6 +90,7 @@ add_executable(StartLightBLE2W
     commands/cmd_parms.c
     commands/cmd_palette.c
     commands/cmd_print.c
+    commands/cmd_repeat.c
     commands/cmd_return.c
     commands/cmd_srvs.c
     commands/cmd_test.c
@@ -148,6 +149,7 @@ add_executable(StartLightBLE2W
     shell/shell.c
     shell/variables.c
     shell/watcher.c
+    shell/var_heap.c
     shell/var_list.c
     )
 
@@ -200,6 +202,7 @@ target_include_directories(StartLightBLE2W PRIVATE
 # Add any user requested libraries
 target_link_libraries(StartLightBLE2W 
         hardware_adc
+        hardware_clocks
         hardware_dma
         hardware_gpio
         hardware_flash

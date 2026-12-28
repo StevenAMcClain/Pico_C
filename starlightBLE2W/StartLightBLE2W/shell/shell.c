@@ -11,6 +11,7 @@
 #include <pico/flash.h>
 #include <pico/stdlib.h>
 
+#include "var_heap.h"
 #include "ABLE_service.h"   // For: Att_Poll_Changes()
 #include "balloc.h"
 #include "BLECore.h"        // For: BLE_Set_Node_Name()
@@ -271,7 +272,10 @@ PUBLIC void Shell_Core(void)
 
     while (1)
     {
-        while (consume(shell_packet)) { }       // Drain everything queued.
+        while (consume(shell_packet))           // Drain everything queued.
+        {
+            VarHeap_Reclaim();              // Between packets: nothing is evaluating.
+        }
 
         // Raised outside a command, so Shell_Current_Slot is CONN_NONE: output is broadcast.
         if (Error_Posted())   { Error_Flush("Errors:\n"); }
@@ -281,6 +285,7 @@ PUBLIC void Shell_Core(void)
         When_Poll(&when_context);
 
         Var_Refresh_Watched();              // Dirty now, volatile at their interval.
+        VarHeap_Reclaim();
 
         if (Watcher_Posted()) { Watcher_Flush(); }
 
@@ -290,3 +295,6 @@ PUBLIC void Shell_Core(void)
 
 
 // End of file: shell.c
+
+
+

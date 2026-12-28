@@ -47,17 +47,6 @@ bi_decl(bi_program_description("Multi-client BLE automation controller"));
 
 PUBLIC picopins_t Pico_Pins;        // Global pin state.
 
-
-PRIVATE void halt_forever(const char* msg)
-{
-    while (true)
-    {
-        printf("FATAL: %s\n", msg);
-        sleep_ms(2000);
-    }
-}
-
-
 // Entry point, runs on core 0. Brings up stdio and hardware, then hands
 // control to the BLE stack, which owns core 0 for the life of the program.
 //
@@ -90,18 +79,12 @@ PUBLIC int main(void)
 
     // External PSRAM must be up before anything allocates from it.
     //
-    if (!PSram_Init()) { halt_forever("PSram_Init failed"); }
+    if (!PSram_Init()) { Error_Halt_Forever("PSram_Init failed"); }
 
 /// --------------------------------- NEVER GETS HERE.
 
     Error_Init();
     Watcher_Init();
-
-    static char error_buffer[ERROR_BUFFER_SIZE];
-    static char watcher_buffer[WATCHER_BUFFER_SIZE];
-
-    Error_Set_Buffer(error_buffer, sizeof(error_buffer));
-    Watcher_Set_Buffer(watcher_buffer, sizeof(watcher_buffer));
 
     Var_Initialize();
 
@@ -120,7 +103,7 @@ PUBLIC int main(void)
     //
     BLECore_main();                     // Runs the BTstack loop; only returns on failure.
 
-    halt_forever("BLECore_main returned");
+    Error_Halt_Forever("BLECore_main returned");
     return 0;                           // Unreachable; keeps the compiler happy.
 }
 

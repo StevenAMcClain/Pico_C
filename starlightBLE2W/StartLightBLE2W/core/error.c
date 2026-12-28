@@ -23,6 +23,19 @@ PRIVATE msglog_t error_log = { .header = ERROR_FULL_HEADER, .dump = error_dump }
 
 typedef struct { char buf[244]; size_t len; } out_chunk_t;     // 244 = one notification chunk
 
+
+PUBLIC void Error_Halt_Forever(const char* msg)
+{
+    while (true)
+    {
+        printf("FATAL: %s\n", msg);
+        sleep_ms(2000);
+    }
+}
+
+
+
+
 PRIVATE void out_flush(out_chunk_t* c)
 {
     if (c->len) { Post_Output_Nowait(c->buf, (uint16_t)c->len); c->len = 0; }
@@ -128,6 +141,9 @@ PUBLIC void* Error_Post(const char* fmt, ...)
 
 PUBLIC void Error_Init(void)
 {
+    static char error_buffer[ERROR_BUFFER_SIZE];
+    Error_Set_Buffer(error_buffer, sizeof(error_buffer));
+
     MsgLog_Init(&error_log);
 }
 

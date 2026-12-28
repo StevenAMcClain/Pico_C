@@ -44,6 +44,9 @@ PRIVATE variable_t* reactive_owner[2] = { NULL, NULL };
 PRIVATE critical_section_t reactive_lock;
 PRIVATE uint32_t reactive_revision = 0;
 
+#define MAX_COMPUTED_DEPTH 6           // Nested computed-variable evaluations.
+PRIVATE uint8_t computed_depth[2];     // One counter per core.
+
 PRIVATE unsigned reactive_core(void)
 {
     unsigned core = get_core_num();
@@ -361,6 +364,12 @@ PUBLIC const atom_t* Var_Read(context_t* context, variable_t* var)
         bool needs_eval = var->is_dirty ||
                           (var->is_volatile && var->pass != read_pass[core]);
         uint32_t start_revision = reactive_revision;
+
+        if (needs_eval && computed_depth[core] >= MAX_COMPUTED_DEPTH)
+        {
+            critical_section_exit(&reactive_lock);
+            return POST_ERROR("Computed variable chain too deep at '%s'!", var->name);
+        }
         if (needs_eval) var->is_evaluating = true;
 
         critical_section_exit(&reactive_lock);
@@ -373,7 +382,9 @@ PUBLIC const atom_t* Var_Read(context_t* context, variable_t* var)
             reactive_owner[core] = var;
 
             uint32_t error_serial = Error_Serial;
+            ++computed_depth[core];
             const atom_t* result = Eval_Expression(context, var->expression);
+            --computed_depth[core];
 
             reactive_owner[core] = previous_owner;
 

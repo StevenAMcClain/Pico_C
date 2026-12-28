@@ -14,6 +14,11 @@
 
 PRIVATE uint16_t unit_id = 1;
 
+#define STRIP_MAX_COMMAND 256
+
+PRIVATE char pattern[STRIP_MAX_COMMAND] = {0};
+
+
 typedef struct
 {
     uint8_t pin;
@@ -54,13 +59,14 @@ PRIVATE void WS2812_Update_Strip(ws2812_strip_t* strip, uint16_t* led_colors, ui
 }
 
 
-
-// Reserved extension point: future writes will parse and dispatch named patterns.
 PRIVATE bool IOSERV_Write_Strip(ATT_VALUE* att_value, const uint8_t* buf, uint16_t len)
 {
-    UNUSED(len);
+    if (!buf || len == 0 || len >= STRIP_MAX_COMMAND)
+        return false;
 
-    const char* pattern = (const char*)buf;
+    memcpy(pattern, buf, len);
+    pattern[len] = '\0';
+
     Strip_Unit* unit = strip_units + att_value->iohandle_unit - 1;
 
     if (Pattern_Execute(pattern, unit->led_colors, unit->led_count)) 
@@ -105,7 +111,7 @@ PRIVATE bool IOSERV_Initialize_Strip(const char* name, uint32_t* port_pins, size
 
     if (palette_bank_init(&bank, unit_palette, PAL_DEFAULT_COUNT)) { palette_load_default(bank.current); } else { return POST_ERROR("Failed to initialize palette bank!"); }
 
-    handle_t handle = New_Characteristic(name, READ_ONLY, 0, 0, 0, IOTYPE_STRIP, unit_id);
+    handle_t handle = New_Characteristic(name, CAN_WRITE, 0, 0, 0, IOTYPE_STRIP, unit_id);
 
     if (!Att_Values_Add(handle, name, IOTYPE_STRIP, (uintptr_t)pin, unit_id, STRIP_VALUE_LEN, (uintptr_t)led_count, user_desc)) 
     {

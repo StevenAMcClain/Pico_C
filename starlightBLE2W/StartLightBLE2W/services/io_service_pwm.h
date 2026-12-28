@@ -8,6 +8,7 @@
 #define PWM_VALUE_LEN 2
 
 extern ioserv_function_t IOServ_PWM;
+extern ioserv_function_t IOServ_Servo;
 
 #endif // IO_PWM_H
 

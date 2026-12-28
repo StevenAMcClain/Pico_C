@@ -42,7 +42,9 @@ bool Heap_Validate(heap_manager_t *h);
 /* allocator */
 
 heap_manager_t *Heap_Init(HEAP total_size);
-void            Heap_Free(heap_manager_t *h);
+// Manage a caller-supplied, 8-byte aligned buffer (e.g. a PSRAM block).
+heap_manager_t *Heap_Init_At(void *buffer, HEAP total_size);
+void            Heap_Terminate(heap_manager_t *h);
 
 HEAP            Heap_Alloc(
                     heap_manager_t *h,
@@ -78,3 +80,6 @@ void            Heap_Dump(
 
 
                     // End of file: heap.h
+
+
+

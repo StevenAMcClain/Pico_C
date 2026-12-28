@@ -29,8 +29,9 @@ typedef enum
     IOTYPE_OUTBUS,      // 4
     IOTYPE_LED,         // 5
     IOTYPE_STRIP,       // 6
+    IOTYPE_SERVO,       // 7
     
-    IOTYPE_MAX          // 7
+    IOTYPE_MAX          // 8
 
 } IOTYPE;
 

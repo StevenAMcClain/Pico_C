@@ -160,6 +160,9 @@ PUBLIC void Watcher_Post(const char* fmt, ...)
 
 PUBLIC void Watcher_Init(void)
 {
+    static char watcher_buffer[WATCHER_BUFFER_SIZE];
+    Watcher_Set_Buffer(watcher_buffer, sizeof(watcher_buffer));
+
     MsgLog_Init(&watcher_log);
 }
 

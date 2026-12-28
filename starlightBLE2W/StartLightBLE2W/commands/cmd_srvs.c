@@ -36,6 +36,7 @@ PRIVATE keyword_t keyword_list[] =
     {"OBUS",  IOTYPE_OUTBUS, 1, MAX_PINS, 0, setup_service, "Output buss."},
     {"LED",   IOTYPE_LED,    4,        4, 0, setup_service, "LED with up to four PWMS."},
     {"STRIP", IOTYPE_STRIP,  2,        3, 0, setup_service, "Strip of LEDS"},
+    {"SERVO", IOTYPE_SERVO,  1,        1, 0, setup_service, "PIN with Servo Motor."},
 };
 
 PRIVATE const keyword_array_t list_keywords = { ARRAY_SIZE(keyword_list), keyword_list };
@@ -74,7 +75,7 @@ PUBLIC const atom_t* do_srvs_command(context_t* context, const command_t* match,
     {
         switch (keyword->code)
         {
-            case IOTYPE_INPUT: case IOTYPE_OUTPUT: case IOTYPE_PWM: case IOTYPE_STRIP: case IOTYPE_LED: case IOTYPE_OUTBUS: { break; }
+            case IOTYPE_INPUT: case IOTYPE_OUTPUT: case IOTYPE_PWM: case IOTYPE_STRIP: case IOTYPE_LED: case IOTYPE_OUTBUS: case IOTYPE_SERVO: { break; }
             default:
             {
                 if (atom && atom->type == ATOM_TYPE_WORD)

@@ -11,6 +11,7 @@
 #include "pico/critical_section.h"
 
 #include "balloc.h"
+#include "var_heap.h"
 #include "conn.h"
 #include "error.h"
 #include "evaluator.h"
@@ -116,6 +117,8 @@ PUBLIC void Var_Initialize(void)
         POST_ERROR("PSRAM allocator is unavailable!");
         return;
     }
+
+    if (!VarHeap_Init()) { POST_ERROR("Variable heap initialization failed!"); }
 
     variables = Ballocz(PSRAM_Balloc, MAX_VARIABLES * sizeof(*variables));
 
@@ -402,7 +405,7 @@ PUBLIC const atom_t* Var_Read(context_t* context, variable_t* var)
                                  result->type == ATOM_TYPE_RSTRING ||
                                  result->type == ATOM_TYPE_LIST;
 
-                if (changed || !allocates) { ok = Atom_Copy(context, &updated, result, true); }
+                if (changed || !allocates) { ok = VarHeap_Copy(&updated, result); }
                 else                       { updated = var->atom; }
             }
 
@@ -422,6 +425,7 @@ PUBLIC const atom_t* Var_Read(context_t* context, variable_t* var)
             critical_section_enter_blocking(&reactive_lock);
 
             Var_Commit_Dependencies(var);
+            if (var->atom.data.ptr != updated.data.ptr) { VarHeap_Retire(&var->atom); }
             var->atom = updated;
             var->failed = false;
             var->pass = read_pass[core];
@@ -564,10 +568,9 @@ PUBLIC bool Var_SetValue(variable_t* var, const atom_t* value)
 
     atom_t updated;
 
-    if (!Atom_Copy(NULL, &updated, value, true)) return false;
+    if (!VarHeap_Copy(&updated, value)) return false;
 
-    updated.next = 0;
-
+    VarHeap_Retire(&var->atom);         // Freed later; readers may still hold it.
     var->atom = updated;
 
     return true;

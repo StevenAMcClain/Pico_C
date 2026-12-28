@@ -12,6 +12,7 @@
 #include "cmd_print.h"
 #include "cmd_parms.h"
 #include "cmd_palette.h"
+#include "cmd_repeat.h"
 #include "cmd_return.h"
 #include "cmd_srvs.h"
 #include "cmd_test.h"
@@ -49,6 +50,16 @@ PRIVATE command_t cmd_list[] =
     {"PARMS",  ALT(CMD_CODE_PARMS ), 0, 10, NIL, NIL,               true,                     NIL, do_parms_command,    NIL, SIG_PARMS_STR,  HELP_PARMS_STR},
     {"PAL",    ALT(CMD_CODE_PAL   ), 0,  0, NIL, palette_keywords, false, do_palette_command, NIL,                      NIL, SIG_PALETTE_STR,  HELP_PALETTE_STR},
     {"PRINT",  ALT(CMD_CODE_PRINT ), 0, 10, NIL, NIL,              false, do_print_command,   NIL,                      NIL, SIG_PRINT_STR,  HELP_PRINT_STR},
+    {
+        .name        = "REPEAT",
+        .min_arity   = 2,
+        .max_arity   = 2,
+        .arg_parser  = repeat_arg_parser,
+        .arg_mode    = COMMAND_ARGS_RAW,
+        .raw_func    = do_repeat_command,
+        .signature   = SIG_REPEAT_STR,
+        .help        = HELP_REPEAT_STR,
+    },
     {"RETURN", ALT(CMD_CODE_RETURN), 0, 10, NIL, NIL,              false, do_return_command,  NIL,                      NIL, SIG_RETURN_STR, HELP_RETURN_STR},
     {"SRVS",   ALT(CMD_CODE_SRVS  ), 1, 10, NIL, NIL,               true,                     NIL, do_srvs_command,     NIL, SIG_SRVS_STR,   HELP_SRVS_STR},
     {"TEST",   ALT(CMD_CODE_TEST  ), 1,  2, NIL, NIL,               true,                     NIL, do_test_command,     NIL, SIG_TEST_STR,   HELP_TEST_STR},

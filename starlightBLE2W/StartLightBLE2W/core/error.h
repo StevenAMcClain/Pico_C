@@ -11,6 +11,8 @@
 
 extern uint32_t Error_Serial;      // Incremented on every post; compare before/after to detect errors.
 
+extern void Error_Halt_Forever(const char* msg);
+
 extern void Error_Init(void);
 
 extern void Error_Clear(void);
