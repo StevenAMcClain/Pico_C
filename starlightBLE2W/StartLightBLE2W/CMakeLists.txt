@@ -23,11 +23,32 @@ if (EXISTS ${picoVscode})
     include(${picoVscode})
 endif()
 # ====================================================================================
+
+# VS Code Board Selector controls these variables
 set(PICO_BOARD sparkfun_iotredboard_rp2350 CACHE STRING "Board type")
 set(PICO_PLATFORM rp2350-arm-s)
 
 # Pull in Raspberry Pi Pico SDK (must be before project)
 include(pico_sdk_import.cmake)
+
+# ============================================================
+# ABLE board configuration
+# Derived from the VS Code / Pico SDK board selection.
+# ============================================================
+
+if(PICO_BOARD STREQUAL "pico_w")
+    set(ABLE_BOARD_DEFINE BOARD_PICO_W)
+elseif(PICO_BOARD STREQUAL "pico2_w")
+    set(ABLE_BOARD_DEFINE BOARD_PICO2_W)
+elseif(PICO_BOARD STREQUAL "sparkfun_iotredboard_rp2350")
+    set(ABLE_BOARD_DEFINE BOARD_REDBOARD_IOT_RP2350)
+elseif(PICO_BOARD STREQUAL "pico2")
+    # Waveshare RP2350-Plus uses the generic Pico 2 SDK definition.
+    set(ABLE_BOARD_DEFINE BOARD_WAVESHARE_RP2350_PLUS)
+else()
+    message(FATAL_ERROR "Unsupported ABLE board: ${PICO_BOARD}")
+endif()
+message(STATUS "ABLE board: ${ABLE_BOARD_DEFINE}")
 
 project(StartLightBLE2W C CXX ASM)
 
@@ -100,6 +121,7 @@ add_executable(StartLightBLE2W
     commands/cmd_misc.c
 
     core/BLECore.c
+    core/config.c
     core/conn.c
     core/error.c
     core/msglog.c
@@ -123,7 +145,6 @@ add_executable(StartLightBLE2W
     led/pattern_parser.c
 
     lib/balloc.c
-    lib/config.c
     lib/debug.c
     lib/globmatch.c
     lib/hashtab.c
@@ -161,8 +182,12 @@ pico_set_program_name(StartLightBLE2W "StartLightBLE2W")
 pico_set_program_version(StartLightBLE2W "0.1")
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE
+    ${ABLE_BOARD_DEFINE}=1
+
     PICO_STACK_SIZE=4096
     PICO_CORE1_STACK_SIZE=4096
+
+     $<$<NOT:$<STREQUAL:${PICO_BOARD},pico_w>>:STACK_USE_MSPLIM=1>
 )
 
 

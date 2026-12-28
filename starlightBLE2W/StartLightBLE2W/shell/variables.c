@@ -447,15 +447,29 @@ PUBLIC const atom_t* Var_Read(context_t* context, variable_t* var)
         return &var->atom;
     }
 
+    // External variables (including SRVS/ATT values).
+    //
+    // The getter updates var->atom with the current value. The ATT_VALUE
+    // type is only the initial registration placeholder; it is not the
+    // value exposed to expressions or watchers.
     if (var->get_function)
     {
         atom_t before = var->atom;
-        var->get_function(var);
 
-        if (var->atom.type != ATOM_TYPE_ATT_VALUE &&
-            !Atom_Equals(&before, &var->atom))
+        if (!var->get_function(var))
+        {
+            return NULL;
+        }
+
+        // The first successful read converts the ATT_VALUE placeholder
+        // into an ordinary atom, and must count as a value change.
+        bool changed = (before.type == ATOM_TYPE_ATT_VALUE) ||
+                       !Atom_Equals(&before, &var->atom);
+
+        if (changed)
         {
             Var_Invalidate_Dependents(var, true);
+            Var_Notify(var);
         }
     }
 
@@ -463,8 +477,17 @@ PUBLIC const atom_t* Var_Read(context_t* context, variable_t* var)
 }
 
 
-// Recompute watched computed variables: dirty ones immediately, volatile ones
-// at their polling interval. Var_Read() notifies only when the value changes.
+// Refresh watched variables.
+//
+// Computed variables:
+//   - Dirty variables are evaluated immediately.
+//   - Volatile variables are evaluated at their polling interval.
+//
+// External variables:
+//   - Getters are polled at their refresh interval.
+//   - This includes SRVS/ATT variables.
+//
+// Var_Read() handles dependency tracking, change detection and notification.
 PUBLIC void Var_Refresh_Watched(void)
 {
     if (!refresh_context.heap) return;
@@ -473,19 +496,35 @@ PUBLIC void Var_Refresh_Watched(void)
     {
         variable_t* var = &variables[i];
 
-        if (!var->is_computed || !var->watch_mask) continue;
+        if (!var->watch_mask) continue;
 
-        bool due  = (int32_t)(now_ms - var->next_ms) >= 0;     // Wrap-safe.
-        bool poll = var->is_volatile && var->refresh_ms && due;
+        bool due = (int32_t)(now_ms - var->next_ms) >= 0;
 
-        if (var->failed && !due) continue;                  // Don't spam errors.
-        if (!var->is_dirty && !poll) continue;
+        if (var->is_computed)
+        {
+            bool poll = var->is_volatile && var->refresh_ms && due;
 
-        var->next_ms = now_ms + var->refresh_ms;
+            if (var->failed && !due) continue;
+            if (!var->is_dirty && !poll) continue;
+        }
+        else
+        {
+            // Only external variables with getters can be refreshed.
+            if (!var->get_function) continue;
+
+            // External variables are polled at their refresh interval.
+            if (!due) continue;
+        }
+
+        var->next_ms = now_ms +
+            (var->refresh_ms ? var->refresh_ms : VAR_REFRESH_DEFAULT_MS);
 
         Balloc_Clear(refresh_context.heap);
 
-        if (!Var_Read(&refresh_context, var)) { var->next_ms = now_ms + VAR_REFRESH_RETRY_MS; }
+        if (!Var_Read(&refresh_context, var))
+        {
+            var->next_ms = now_ms + VAR_REFRESH_RETRY_MS;
+        }
     }
 }
 
@@ -616,7 +655,8 @@ PUBLIC void Var_Notify(variable_t* var)
 {
     if (!var) { return; }
 
-    // ATT characteristics do not contain ordinary atom values.
+    // An ATT_VALUE is only an unresolved registration placeholder.
+    // Once its getter has supplied an ordinary atom, it is watchable.
     if (var->atom.type == ATOM_TYPE_ATT_VALUE) { return; }
 
     uint32_t mask = var->watch_mask;
@@ -673,7 +713,18 @@ PUBLIC bool Var_Update(variable_t* var, const atom_t* value)
         return POST_ERROR("Variable '%s' is read-only!", var->name);
     }
 
-    if (!Var_SetValue(var, value)) { return false; }
+    if (!Var_SetValue(var, value))
+    {
+        return false;
+    }
+
+    // External variables must be read back after a successful write.
+    // Var_Read performs change detection, dependency invalidation,
+    // and notification.
+    if (var->set_function && var->get_function)
+    {
+        return Var_Read(&refresh_context, var) != NULL;
+    }
 
     Var_Invalidate_Dependents(var, true);
     Var_Notify(var);
@@ -814,7 +865,9 @@ PUBLIC variable_t* Var_Get(const char* name)
 {
     variable_t* var = Var_Find(name);
 
-    if (var && var->is_computed)                // $name, patterns: evaluate first.
+    if (!var) return NULL;
+
+    if (var->is_computed)
     {
         if (!refresh_context.heap) return NULL;
 
@@ -823,7 +876,11 @@ PUBLIC variable_t* Var_Get(const char* name)
         return Var_Read(&refresh_context, var) ? var : NULL;
     }
 
-    if (var && var->get_function) var->get_function(var);
+    if (var->get_function)
+    {
+        return Var_Read(&refresh_context, var) ? var : NULL;
+    }
+
     return var;
 }
 

@@ -873,6 +873,8 @@ PUBLIC const atom_t* Result_Printf(context_t* context, const char* fmt, ...)
         char* msg = Balloc_Top(context->heap);
         size_t len = Balloc_Left(context->heap);
 
+        if (len == 0) { Balloc_Release(context->heap); return NULL; }
+
         va_list args;
         va_start(args, fmt);
         vsnprintf(msg, len, fmt, args);

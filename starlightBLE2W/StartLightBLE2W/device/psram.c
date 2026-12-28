@@ -13,10 +13,6 @@
 #include "PSRAM_Tests.h"
 #endif
 
-
-#define GPIO_PSRAM_CS 47    // Chip Select pin for PSRAM (GPIO 47 on Raspberry Pi Pico)
-
-
 #ifdef PICO_USE_PSRAM
 #define BALLOC_START ((uint8_t*)0x11000000)   // Start address of PSRAM
 #define BALLOC_SIZE  (8 * 1024 * 1024)        // Size of balloc PSRAM (8 MB)
@@ -33,10 +29,21 @@ PRIVATE uint8_t Sram_Heap[BALLOC_SIZE] __attribute__((aligned(8)));
 #define BALLOC_START_UNCACHED BALLOC_START    // SRAM needs no uncached alias.
 #endif
 
-#define BALLOC_TEST 0x55AA55AA
-
 PUBLIC bool     PSRAM_Ready  = false;
 PUBLIC balloc_h PSRAM_Balloc = NIL;
+
+
+#define BALLOC_TEST 0x55AA55AA
+
+PRIVATE inline bool psram_ready(void) 
+{
+    volatile uint32_t *p = (uint32_t*)BALLOC_START_UNCACHED;
+    uint32_t old = *p;
+    *p = BALLOC_TEST;
+    uint32_t v = *p;
+    *p = old;
+    return v == BALLOC_TEST;
+}
 
 
 #ifdef PICO_USE_PSRAM
@@ -56,21 +63,10 @@ PRIVATE void PSRAM_Set_Clock_75MHz(void)
 #endif
 
 
-PRIVATE inline bool psram_ready(void) 
-{
-    volatile uint32_t *p = (uint32_t*)BALLOC_START_UNCACHED;
-    uint32_t old = *p;
-    *p = BALLOC_TEST;
-    uint32_t v = *p;
-    *p = old;
-    return v == BALLOC_TEST;
-}
-
-
 PUBLIC balloc_h PSram_Init(void)
 {
 #ifdef PICO_USE_PSRAM
-    gpio_set_function(GPIO_PSRAM_CS, GPIO_FUNC_XIP_CS1);    // 1. Configure the PSRAM Chip Select Pin (GPIO 47) for XIP CS1
+    gpio_set_function(PICO_PSRAM_CS_PIN, GPIO_FUNC_XIP_CS1);    // 1. Configure the PSRAM Chip Select Pin (GPIO 47) for XIP CS1
     xip_ctrl_hw->ctrl |= XIP_CTRL_WRITABLE_M1_BITS;         // 2. Enable write access to the external XIP memory region (PSRAM)
     PSRAM_Set_Clock_75MHz();
 #endif

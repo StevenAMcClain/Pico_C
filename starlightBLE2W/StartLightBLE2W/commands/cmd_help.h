@@ -5,16 +5,9 @@
 
 #include "command.h"
 
-#define SIG_HELP_STR \
-    "HELP ...\n"
-
-#define HELP_HELP_STR \
-    "HELP ...ATTR - Display list of commands.\n"\
-    "LIST CMDS - Display list of commands.\n"\
-    "LIST VARS - Display list of variables.\n"
+#define SIG_HELP_STR  "HELP\n"
+#define HELP_HELP_STR "HELP - Display help information.\n"
 
 extern CMD_COOKED_PROTO(do_help_command);
 
 #endif // CMD_HELP_H
-
-// End of file: cmd_help.h

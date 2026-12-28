@@ -5,11 +5,8 @@
 
 #include "command.h"
 
-#define SIG_CHAR_STR \
-    "CHAR <expr>\n"
-
-#define HELP_CHAR_STR \
-    "CHAR...\n"
+#define SIG_CHAR_STR  "CHAR <integer 0..255>\n"
+#define HELP_CHAR_STR "CHAR <integer 0..255> - Return the integer formatted as a character.\n"
 
 extern CMD_COOKED_PROTO(do_char_command);
 

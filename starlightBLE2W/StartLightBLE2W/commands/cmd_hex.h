@@ -5,11 +5,8 @@
 
 #include "command.h"
 
-#define SIG_HEX_STR \
-    "HEX <expr>\n"
-
-#define HELP_HEX_STR \
-    "HEX...\n"
+#define SIG_HEX_STR  "HEX <integer>\n"
+#define HELP_HEX_STR "HEX <integer> - Return the integer formatted in hexadecimal.\n"
 
 extern CMD_COOKED_PROTO(do_hex_command);
 

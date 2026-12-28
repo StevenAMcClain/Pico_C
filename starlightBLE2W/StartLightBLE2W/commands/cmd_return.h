@@ -9,7 +9,7 @@
     "RETURN [<expr>]\n"
 
 #define HELP_RETURN_STR \
-    "PRINT...\n"
+    "RETURN [<expr>] - Return an optional expression result.\n"
 
 extern CMD_COOKED_PROTO(do_return_command);
 

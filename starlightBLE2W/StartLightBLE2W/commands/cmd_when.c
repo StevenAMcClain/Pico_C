@@ -11,15 +11,6 @@
 #include "evaluator.h"
 #include "parser.h"
 
-#define WHEN_PREDICATE_FLAGS \
-    ATOM_CLONE_ALLOW_VARIABLES
-
-#define WHEN_ACTION_FLAGS \
-    (ATOM_CLONE_ALLOW_VARIABLES | \
-     ATOM_CLONE_ALLOW_COMMANDS | \
-     ATOM_CLONE_ALLOW_ASSIGNMENTS)
-
-
 #define WHEN_ARENA_SIZE 4096u
 
 typedef union
@@ -482,8 +473,9 @@ PUBLIC bool When_Cancel(when_id_t id)
 
     if (!entry) { return false; }
 
-    // Persistent AST storage is owned by PSRAM_Balloc.
-    // Individual AST allocations cannot be freed here.
+    // Each registration owns a reusable fixed-size arena.
+    // Release it before clearing the entry.
+    When_Arena_Release(entry->arena);
     memset(entry, 0, sizeof(*entry));
 
     return true;
@@ -534,7 +526,7 @@ PUBLIC bool when_arg_parser(
 
     when_mode_t mode = WHEN_MODE_ONCE;
 
-    // -------------------------------------------// ---------------------------------------------------------
+    // ---------------------------------------------------------
     // Optional mode keyword.
     // ---------------------------------------------------------
 
@@ -840,64 +832,6 @@ printf(
         Balloc_Clear(context->heap);
     }
 }
-
-// PUBLIC void When_Poll(context_t* context)
-// {
-//     if (!initialized || !context || !context->heap)
-//     {
-//         return;
-//     }
-
-//     for (size_t i = 0; i < ARRAY_SIZE(entries); ++i)
-//     {
-//         when_entry_t* entry = &entries[i];
-
-//         if (!entry->active || !entry->predicate)
-//         {
-//             continue;
-//         }
-
-//         // Each evaluation uses the supplied scratch heap.
-//         //
-//         Balloc_Clear(context->heap);
-
-//         const atom_t* result =
-//             Eval_Expression(context, entry->predicate);
-
-//         uint32_t value = 0;
-
-//         bool valid = result && Atom_To_Bool(result, &value);
-
-//         bool current = valid && (value != 0);
-
-//         if (!valid)
-//         {
-//             Balloc_Clear(context->heap);
-//             continue;
-//         }
-
-//         bool rising_edge = current && !entry->previous;
-
-//         entry->previous = current;
-
-//         if (rising_edge)
-//         {
-//             const atom_t* action_result =
-//                 Eval_Expression(context, entry->action);
-
-//             UNUSED(action_result);
-
-//             if (!entry->repeat)
-//             {
-//                 // One-shot registration.
-//                 //
-//                 entry->active = false;
-//             }
-//         }
-
-//         Balloc_Clear(context->heap);
-//     }
-// }
 
 
 // End of file: cmd_when.c

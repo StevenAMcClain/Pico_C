@@ -114,3 +114,52 @@ PUBLIC const atom_t* do_list_command(context_t* context, const command_t* cmd, s
 
 
 // End of file: cmd_list.c
+
+// -----------------------------------------------------------------------------
+// #include <hardware/sync.h>
+
+
+// PUBLIC void Dump_Spins(const char* msg)
+// {
+//     int lock_num = spin_lock_claim_unused(false);
+
+//     if (lock_num >= 0)
+//     {
+//         spin_lock_unclaim((uint)lock_num);
+//     }
+
+//     if (lock_num < 0)
+//     {
+//         printf("%s: No free spinlocks!\n", msg);
+//     }
+//     else
+//     {
+//         printf("%s: Available spinlock: %d\n", msg, lock_num);
+//     }
+// }
+
+
+// PUBLIC void Dump_Spinlock_Claims(const char* msg)
+// {
+//     printf("\n%s\n", msg);
+
+//     int claimed = 0;
+//     int free_count = 0;
+
+//     for (uint i = 0; i < NUM_SPIN_LOCKS; ++i)
+//     {
+//         if (spin_lock_is_claimed(i))
+//         {
+//             printf("Spinlock %2u: CLAIMED\n", i);
+//             claimed++;
+//         }
+//         else
+//         {
+//             printf("Spinlock %2u: FREE\n", i);
+//             free_count++;
+//         }
+//     }
+
+//     printf("Claimed: %d, Free: %d\n", claimed, free_count);
+// }
+

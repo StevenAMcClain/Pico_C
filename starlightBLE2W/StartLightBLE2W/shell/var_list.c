@@ -90,8 +90,8 @@ PUBLIC void add_vars(lexer_h lexer)
     atom.type = ATOM_TYPE_UINT;
     atom.flags = ATOM_FLAG_IS_READONLY | ATOM_FLAG_IS_POINTER;
     balloc_h bh = Lexer_Heap(lexer);
-    size_t* sp = Balloc_SizeP(bh);
-    atom.data.ptr = sp;
+    const size_t* sp = Balloc_SizeP(bh);
+    atom.data.cptr = sp;
     Var_Set("B_SIZE", &atom);                                                   // SP = {lexer->heap->size}
 
     atom.type = ATOM_TYPE_FLOAT;

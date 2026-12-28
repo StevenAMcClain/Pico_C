@@ -5,11 +5,8 @@
 
 #include "command.h"
 
-#define SIG_TEST_STR \
-    "TEST <expected> <expr> -> BOOL\n"
-
-#define HELP_TEST_STR \
-    "TEST <expected> <expr> -> BOOL - Evaulate <expr> and return true if result matches <expected>.\n"
+#define SIG_TEST_STR  "TEST <expected> <expr> -> BOOL\n"
+#define HELP_TEST_STR "TEST <expected> <expr> -> BOOL - Evaluate <expr> and return true when it equals <expected>.\n"
 
 extern CMD_RAW_PROTO(do_test_command);
 

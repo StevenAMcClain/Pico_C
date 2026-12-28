@@ -5,11 +5,8 @@
 
 #include "command.h"
 
-#define SIG_BIN_STR \
-    "BIN <expr>\n"
-
-#define HELP_BIN_STR \
-    "BIN...\n"
+#define SIG_BIN_STR  "BIN <integer>\n"
+#define HELP_BIN_STR "BIN <integer> - Return the integer formatted in binary.\n"
 
 extern CMD_COOKED_PROTO(do_bin_command);
 

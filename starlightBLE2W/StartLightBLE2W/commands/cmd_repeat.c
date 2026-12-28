@@ -6,9 +6,12 @@
 #include <stdint.h>
 
 #include "atom.h"
+#include "balloc.h"
 #include "error.h"
 #include "evaluator.h"
 #include "parser.h"
+
+
 
 //==========================================================================================================================
 // Helpers
@@ -239,17 +242,19 @@ PUBLIC const atom_t* do_repeat_command(
     }
 
     const atom_t* statements = body->data.list.head;
+    const balloc_h arena = context->heap;
 
-    // Execute the complete body for every iteration.
-
-    for (uint32_t i = 0; i < count; ++i)
+    for (uint32_t i = 0; i < count; ++i)    // Execute the complete body for every iteration.
     {
-        const atom_t* result =
-            Eval_Expr_List(context, statements);
+        itch_t itch;
+        const bool marked = Itch_Mark(arena, &itch);
+        const atom_t* result = Eval_Expr_List(context, statements);
 
-        if (!result)
+        if (!result) { return NULL; }
+
+        if (marked && !Itch_Scratch(&itch))
         {
-            return NULL;
+            return Result_Error(context, "REPEAT: arena cleared by body");
         }
     }
 

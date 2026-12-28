@@ -3,7 +3,7 @@
 #ifndef VERSION_H
 #define VERSION_H
 
-#define SW_REV "SW-1.0.484"
+#define SW_REV "SW-1.0.500"
 
 #endif // VERSION_H
 

@@ -5,11 +5,8 @@
 
 #include "command.h"
 
-#define SIG_PRINT_STR \
-    "PRINT [<expr> ...]\n"
-
-#define HELP_PRINT_STR \
-    "PRINT...\n"
+#define SIG_PRINT_STR  "PRINT [<expr> ...]\n"
+#define HELP_PRINT_STR "PRINT - Evaluate and display the supplied expression(s).\n"
 
 extern CMD_COOKED_PROTO(do_print_command);
 

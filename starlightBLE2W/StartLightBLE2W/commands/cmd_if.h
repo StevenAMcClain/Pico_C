@@ -6,10 +6,11 @@
 #include "command.h"
 
 #define SIG_IF_STR \
-    "IF <predicate> <true_expr> <false_expr>\n"
+    "IF <predicate> <true_expr> [<false_expr>]\n"
 
 #define HELP_IF_STR \
-    "IF <predicate> <true_expr> <false_expr>\n"
+    "IF <predicate> <true_expr> [<false_expr>] - " \
+    "Evaluate the predicate and return the selected expression.\n"
 
 extern CMD_RAW_PROTO(do_if_command);
 

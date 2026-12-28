@@ -5,13 +5,8 @@
 
 #include "command.h"
 
-#define SIG_PARMS_STR \
-    "PARMS [<expr> ...]\n"
-
-#define HELP_PARMS_STR \
-    "PARMS ...ATTR - Display list of commands.\n"\
-    "LIST CMDS - Display list of commands.\n"\
-    "LIST VARS - Display list of variables.\n"
+#define SIG_PARMS_STR  "PARMS [<expr> ...]\n"
+#define HELP_PARMS_STR "PARMS - Display the parsed arguments supplied to the command.\n"
 
 extern CMD_RAW_PROTO(do_parms_command);
 

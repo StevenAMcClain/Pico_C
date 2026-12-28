@@ -5,11 +5,8 @@
 
 #include "command.h"
 
-#define SIG_TYPE_STR \
-    "TYPE <expr>\n"
-
-#define HELP_TYPE_STR \
-    "TYPE...\n"
+#define SIG_TYPE_STR  "TYPE <expr>\n"
+#define HELP_TYPE_STR "TYPE <expr> - Return the type name of the evaluated argument.\n"
 
 extern CMD_COOKED_PROTO(do_type_command);
 

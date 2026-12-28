@@ -1,0 +1,3516 @@
+Combined source listing for: W:\Dropbox\Pico_C\starlightBLE2W\StartLightBLE2W\commands
+================================================================================
+
+
+================================================================================
+FILE: cmd_bin.c
+================================================================================
+
+// File: cmd_bin.c
+
+#include "common.h"
+#include "cmd_bin.h"
+
+
+//==========================================================================================================================
+//
+PUBLIC const atom_t* do_bin_command(context_t* context, const command_t* cmd, size_t argc, const atom_t* argv)
+{
+    UNUSED(cmd);
+
+    if (!argc) { return NULL; }
+
+    if (argc > 1) { return Result_Error(context, "BIN only takes 1 argument!"); }
+
+    if (Atom_Is_Integer(argv))
+    {
+        atom_t* val = Atom_New(context);
+
+        Atom_Shallow_Copy(val, argv);
+
+        val->flags |= ATOM_FLAG_IS_BINARY;
+
+        return val;
+    }
+    return Result_Error(context, "BIN only works on integers!");
+} 
+
+
+// End of file: cmd_bin.c
+
+
+
+================================================================================
+FILE: cmd_bin.h
+================================================================================
+
+// File: cmd_bin.h
+
+#ifndef CMD_BIN_H
+#define CMD_BIN_H
+
+#include "command.h"
+
+#define SIG_BIN_STR \
+    "BIN <expr>\n"
+
+#define HELP_BIN_STR \
+    "BIN...\n"
+
+extern CMD_COOKED_PROTO(do_bin_command);
+
+#endif // CMD_BIN_H
+
+// End of file: cmd_bin.h
+
+
+
+================================================================================
+FILE: cmd_char.c
+================================================================================
+
+// File: cmd_char.c
+
+#include "common.h"
+#include "cmd_char.h"
+
+#include "atom.h"
+
+
+//==========================================================================================================================
+//
+PUBLIC const atom_t* do_char_command(context_t* context, const command_t* cmd, size_t argc, const atom_t* argv)
+{
+    UNUSED(cmd);
+
+    if (!argc) { return NULL; }
+
+    if (argc > 1) { return Result_Error(context, "CHAR only takes 1 argument!"); }
+
+    uint32_t val = 0;
+
+    if (Atom_To_U32(argv, &val))
+    {
+        if (val <= 0xFF)
+        {
+            atom_t* val = Atom_New(context);
+
+            Atom_Shallow_Copy(val, argv);
+
+            val->flags |= ATOM_FLAG_IS_CHARACTER;
+
+            return val;
+        }
+    }
+    return Result_Error(context, "CHAR only works on integers!");
+} 
+
+
+// End of file: cmd_char.c
+
+
+
+================================================================================
+FILE: cmd_char.h
+================================================================================
+
+// File: cmd_char.h
+
+#ifndef CMD_CHAR_H
+#define CMD_CHAR_H
+
+#include "command.h"
+
+#define SIG_CHAR_STR \
+    "CHAR <expr>\n"
+
+#define HELP_CHAR_STR \
+    "CHAR...\n"
+
+extern CMD_COOKED_PROTO(do_char_command);
+
+#endif // CMD_CHAR_H
+
+// End of file: cmd_char.h
+
+
+
+================================================================================
+FILE: cmd_help.c
+================================================================================
+
+// File: cmd_help.c
+
+#include "common.h"
+#include "cmd_help.h"
+
+//==========================================================================================================================
+//
+PUBLIC const atom_t* do_help_command(context_t* context, const command_t* cmd, size_t argc, const atom_t* argv)
+{
+    UNUSED(context);
+    UNUSED(cmd);
+    UNUSED(argc);
+    UNUSED(argv);
+    static const char help_string[] = "This is the help file\nCommands:\nHELP - Show this file.\n\n";
+
+    return Result_CString(context, help_string);
+
+//     Post_Output(help_string, 0);
+
+//     atom_t* result = Balloc(context->heap, sizeof(atom_t));
+
+//     if (result)
+//     {
+//         Atom_Zap(result);
+//         result->type = ATOM_TYPE_INT;
+//         result->data.i = 99;   // indicate success
+// //        result->data.i = 0;   // indicate success
+//     } 
+
+//     return result;
+}
+
+
+// End of file: cmd_help.c
+
+
+
+================================================================================
+FILE: cmd_help.h
+================================================================================
+
+// File: cmd_help.h
+
+#ifndef CMD_HELP_H
+#define CMD_HELP_H
+
+#include "command.h"
+
+#define SIG_HELP_STR \
+    "HELP ...\n"
+
+#define HELP_HELP_STR \
+    "HELP ...ATTR - Display list of commands.\n"\
+    "LIST CMDS - Display list of commands.\n"\
+    "LIST VARS - Display list of variables.\n"
+
+extern CMD_COOKED_PROTO(do_help_command);
+
+#endif // CMD_HELP_H
+
+// End of file: cmd_help.h
+
+
+
+================================================================================
+FILE: cmd_hex.c
+================================================================================
+
+// File: cmd_hex.c
+
+#include "common.h"
+#include "cmd_hex.h"
+
+
+//==========================================================================================================================
+//
+PUBLIC const atom_t* do_hex_command(context_t* context, const command_t* cmd, size_t argc, const atom_t* argv)
+{
+    UNUSED(cmd);
+
+    if (!argc) { return NULL; }
+
+    if (argc > 1) { return Result_Error(context, "HEX only takes 1 argument!"); }
+
+    if (Atom_Is_Integer(argv))
+    {
+        atom_t* val = Atom_New(context);
+
+        Atom_Shallow_Copy(val, argv);
+
+        val->flags |= ATOM_FLAG_IS_HEXIDECIMAL;
+
+        return val;
+    }
+    return Result_Error(context, "HEX only works on integers!");
+} 
+
+
+// End of file: cmd_hex.c
+
+
+
+================================================================================
+FILE: cmd_hex.h
+================================================================================
+
+// File: cmd_hex.h
+
+#ifndef CMD_HEX_H
+#define CMD_HEX_H
+
+#include "command.h"
+
+#define SIG_HEX_STR \
+    "HEX <expr>\n"
+
+#define HELP_HEX_STR \
+    "HEX...\n"
+
+extern CMD_COOKED_PROTO(do_hex_command);
+
+#endif // CMD_HEX_H
+
+// End of file: cmd_hex.h
+
+
+
+================================================================================
+FILE: cmd_if.c
+================================================================================
+
+// File: cmd_if.c
+
+#include "common.h"
+#include "cmd_if.h"
+
+#include <string.h>
+
+#include "print.h"
+#include "shell.h"
+
+
+//==========================================================================================================================
+//
+PUBLIC const atom_t* do_if_command(context_t* context, const command_t* cmd, size_t argc, const atom_t** argv)
+{
+    UNUSED(cmd);
+
+    if (argc < 2)
+    {
+        return Result_Error(context, "IF requires at least 2 arguments");
+    }
+
+    const atom_t* cond = Eval_Expression(context, argv[0]);
+
+    if (!cond) { return NULL; }
+
+    uint32_t is_true = false;
+    
+    if (!Atom_To_Bool(cond, &is_true)) { return NULL; }
+
+    if (is_true)
+    {
+        return Eval_Expression(context, argv[1]);
+    }
+
+    if (argc >= 3)
+    {
+        return Eval_Expression(context, argv[2]);
+    }
+
+    return Result_Null(context);
+}
+
+
+// End of file: cmd_if.c
+
+
+
+================================================================================
+FILE: cmd_if.h
+================================================================================
+
+// File: cmd_if.h
+
+#ifndef CMD_IF_H
+#define CMD_IF_H
+
+#include "command.h"
+
+#define SIG_IF_STR \
+    "IF <predicate> <true_expr> <false_expr>\n"
+
+#define HELP_IF_STR \
+    "IF <predicate> <true_expr> <false_expr>\n"
+
+extern CMD_RAW_PROTO(do_if_command);
+
+#endif // CMD_IF_H
+
+// End of file: cmd_test.h
+
+
+
+================================================================================
+FILE: cmd_list.c
+================================================================================
+
+// File: cmd_list.c
+
+#include "common.h"
+#include "cmd_list.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "ABLE_service.h"
+#include "atom.h"
+#include "command.h"
+#include "error.h"
+#include "malloc_stats.h"
+#include "print.h"
+#include "variables.h"
+
+
+typedef enum
+{
+    LIST_OPTION_NONE = 0,
+    LIST_OPTION_CMDS,
+    LIST_OPTION_SRVS,
+    LIST_OPTION_STATS,
+    LIST_OPTION_VARS,
+
+} LIST_OPTION_CODE;
+
+//---------------------------------------------------------------------------------------------------------------------------------------
+//
+PRIVATE const atom_t* do_Dump_Srvs_List(context_t* context, char** msgp, size_t* len, const char* glob, void* arg)
+{
+    UNUSED(arg); UNUSED(glob);
+    Dump_Srvs_List(msgp, len);
+    return Result_CString(context, "do_Dump_Srvs_List");
+}
+
+PRIVATE const atom_t* do_Dump_Commands(context_t* context, char** msgp, size_t* len, const char* glob, void* arg)
+{
+    UNUSED(arg); UNUSED(glob);
+    Dump_Commands(msgp, len, glob);
+    return Result_CString(context, "do_Dump_Commands");
+}
+
+PRIVATE const atom_t* do_Dump_Stats(context_t* context, char** msgp, size_t* lenp, const char* glob, void* arg)
+{
+    UNUSED(arg); UNUSED(glob);
+ 
+    // char* msgp = Balloc_Top(context->heap);
+    // size_t len = Balloc_Left(context->heap);
+
+    // char** buffp = &msgp;
+    // size_t* buffsizep = &len;
+
+    BUFF_WRITER_START(msgp, lenp);
+    BUFF_WRITER_PRINTF("Heap Stats:\n");
+    BUFF_WRITER_PRINTF("  Free: %zu bytes\n", heapstat_free());
+    BUFF_WRITER_PRINTF("  Used: %zu bytes\n", heapstat_used());
+    BUFF_WRITER_PRINTF("  Largest allocatable: %zu bytes\n", heapstat_largest());
+    BUFF_WRITER_END(msgp, lenp);
+
+    return Result_CString(context, "do_Dump_Stats");
+}
+
+
+PRIVATE const atom_t* do_Dump_Variables(context_t* context, char** msgp, size_t* len, const char* glob, void* arg)
+{
+    UNUSED(arg);
+    Dump_Variables(msgp, len, glob);
+    return Result_CString(context, "do_Dump_Variables");
+}
+
+////Lexer_Dump(lexer_h lh)
+///list_all_uuids
+///Heap_Dump
+
+
+PRIVATE keyword_t keyword_list[] = 
+{ 
+    {"CMDS", LIST_OPTION_CMDS,  0, 1, 0, do_Dump_Commands, "List of commands."},
+    {"ATTR", LIST_OPTION_SRVS,  0, 1, 0, do_Dump_Srvs_List, "List Attr Servers."},
+    {"STAT", LIST_OPTION_STATS, 0, 1, 0, do_Dump_Stats, "List heap statistics."},
+    {"VARS", LIST_OPTION_VARS,  0, 1, 0, do_Dump_Variables, "list of variables"},
+};
+
+PRIVATE const keyword_array_t list_keywords = { ARRAY_SIZE(keyword_list), keyword_list };
+
+
+//---------------------------------------------------------------------------------------------------------------------------------------
+//
+PUBLIC const atom_t* do_list_command(context_t* context, const command_t* cmd, size_t argc, const atom_t* argv)
+{
+    UNUSED(cmd);
+
+    if (argc > 2) { POST_ERROR("I only expect up to two args!"); return NULL; }
+
+    if (argc)
+    {
+        keyword_t* keyword = Match_Argument_Key(&list_keywords, argv);
+
+        if (keyword && keyword->data) 
+        {
+            const char* glob = "*";
+
+            if (argc == 2)
+            {
+                Parse_Arg_String(argv + 1, &glob);
+                if (glob) { DBG(0, DEBUG_COMMAND, "LIST GLOB IS '%s'\n", glob); }
+            }
+            return Apply_Output(context, keyword->data, glob, NULL); 
+        }
+    }
+    return Result_CString(context, HELP_LIST_STR);
+}
+
+
+// End of file: cmd_list.c
+
+// -----------------------------------------------------------------------------
+// #include <hardware/sync.h>
+
+
+// PUBLIC void Dump_Spins(const char* msg)
+// {
+//     int lock_num = spin_lock_claim_unused(false);
+
+//     if (lock_num >= 0)
+//     {
+//         spin_lock_unclaim((uint)lock_num);
+//     }
+
+//     if (lock_num < 0)
+//     {
+//         printf("%s: No free spinlocks!\n", msg);
+//     }
+//     else
+//     {
+//         printf("%s: Available spinlock: %d\n", msg, lock_num);
+//     }
+// }
+
+
+// PUBLIC void Dump_Spinlock_Claims(const char* msg)
+// {
+//     printf("\n%s\n", msg);
+
+//     int claimed = 0;
+//     int free_count = 0;
+
+//     for (uint i = 0; i < NUM_SPIN_LOCKS; ++i)
+//     {
+//         if (spin_lock_is_claimed(i))
+//         {
+//             printf("Spinlock %2u: CLAIMED\n", i);
+//             claimed++;
+//         }
+//         else
+//         {
+//             printf("Spinlock %2u: FREE\n", i);
+//             free_count++;
+//         }
+//     }
+
+//     printf("Claimed: %d, Free: %d\n", claimed, free_count);
+// }
+
+
+
+
+================================================================================
+FILE: cmd_list.h
+================================================================================
+
+// File: cmd_list.h
+
+#ifndef CMD_LIST_H
+#define CMD_LIST_H
+
+#include "command.h"
+
+#define SIG_LIST_STR "LIST [ATTR | CMDS | VARS]"
+
+#define HELP_LIST_STR \
+    "LIST ATTR - Display list of Attr Servers.\n"\
+    "LIST CMDS - Display list of commands.\n"\
+    "LIST STAT - Display malloc heap stats.\n"\
+    "LIST VARS - Display list of variables."
+
+extern CMD_COOKED_PROTO(do_list_command);
+
+#endif // CMD_LIST_H
+
+// End of file: cmd_list.h
+
+
+
+================================================================================
+FILE: cmd_misc.c
+================================================================================
+
+// File: cmd_misc.c
+
+#include "common.h"
+#include "command.h"
+
+#include <inttypes.h>
+#include <malloc.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <hardware/watchdog.h>
+
+#include "atom.h"
+#include "config.h"
+#include "error.h"
+#include "ABLE_service.h"
+#include "parser.h"
+#include "shell.h"
+#include "print.h"
+#include "variables.h"
+
+#include "cmd_table.h"
+#include "cmd_list.h"
+#include "stack_monitor.h"
+
+
+PUBLIC CMD_COOKED_PROTO(do_check_command);
+PUBLIC CMD_COOKED_PROTO(do_config_command);
+PUBLIC CMD_COOKED_PROTO(do_help_command);
+PUBLIC CMD_COOKED_PROTO(do_load_command);
+PUBLIC CMD_RAW_PROTO(do_parms_command);
+//PUBLIC CMD_RAW_PROTO(do_watch_command);
+
+// num_params == 0 passes params == NULL. Every command function must guard for this.
+
+//==========================================================================================================================
+
+// PRIVATE int calc_checksum(const char* buff, size_t blen)
+// {
+//     int check = 0;
+
+//     for (size_t i = 0; i < blen; i++) { check += buff[i]; }
+
+//     return check;
+// }
+
+// typedef void read_buff_t;
+
+// PRIVATE void check_buff_read_done(read_buff_t* buff)
+// {
+//     UNUSED(buff);
+
+    // printf("%s: bigbuff: '%s'\n", __func__, bigbuff);
+
+    // const char* bptr = skip_first_line(bigbuff);
+    // int len = strlen(bptr);
+    // int checksum = calc_checksum(bptr, len);
+
+    // bool result = Process_Config(bigbuff, false);
+
+    // if (result) { snprintf(bigbuff, sizeof(bigbuff), "Success.\n"); }
+    // else        { snprintf(bigbuff, sizeof(bigbuff), "Fail: %d, Size: %d, Check: %d\n", result, len, checksum); }
+
+    // Post_Output(bigbuff, 0);
+// }
+
+
+extern char __StackLimit, __bss_end__;
+
+uint32_t heap_total(void) { return &__StackLimit - &__bss_end__; }
+uint32_t heap_free(void)  { return heap_total() - mallinfo().uordblks; }
+
+
+PUBLIC const atom_t* do_check_command(context_t* context, const command_t* cmd, size_t argc, const atom_t* argv)
+{
+    UNUSED(context);
+    UNUSED(cmd);
+    UNUSED(argc);
+    UNUSED(argv);
+
+    Stack_Monitor_Report("core0", 0);
+    Stack_Monitor_Report("core1", 1);
+
+    uint32_t ht = heap_total();
+    uint32_t hf = heap_free(); 
+
+    printf("Heap total %ld, Heap free %ld, Used %ld\n\n", ht, hf, ht - hf);
+
+//     if (  (num_params >= 2)
+//        && (params[0].type == PARM_TYPE_BYTE || params[0].type == PARM_TYPE_UINT)
+//        && (params[1].type == PARM_TYPE_BYTE || params[1].type == PARM_TYPE_UINT) )
+//     {
+//         size_t blen = params[0].data.ui;   // requested payload size
+        
+//         if (blen > 0 && blen < (sizeof(bigbuff) - 1))
+//         {
+//             char* bptr = bigbuff;
+
+//             // Write the header using the buffer's real capacity, not the
+//             // caller-requested payload size — otherwise a small `blen` truncates
+//             // the "ABLE ..." header itself.
+//             snprintf(bigbuff, sizeof(bigbuff), "ABLE %zu %lu\n", blen, params[1].data.ui);
+
+//             size_t slen = strlen(bigbuff);
+
+//             if (slen < sizeof(bigbuff))
+//             {
+//                 size_t max_len = sizeof(bigbuff) - slen - 1;   // space left for payload + NUL
+//                 bptr += slen;
+
+//                 if (blen > max_len) { blen = max_len; }
+//                 if (blen > 0)
+//                 {
+//                     printf("%s: Start to read buffer.  Size %zu\n", __func__, blen);
+// //                    Parser_Start_Read_Buffer(bptr, blen + 1, check_buff_read_done);
+//                 }
+//             }
+//             else { POST_ERROR("slen too long!"); }
+//         }
+//     }
+//     else
+//     {
+//         const char* p = "unknown error\n";
+
+//              if (  params[0].type == PARM_TYPE_UNDEFINED)   { p = "Expecting a size!\n";         }
+//         else if (  params[0].type != PARM_TYPE_BYTE 
+//                 && params[0].type != PARM_TYPE_UINT)        { p = "Size must be integer!\n";     }
+//         else if (  params[1].type == PARM_TYPE_UNDEFINED)   { p = "Expecting a checksum!\n";     }
+//         else if (  params[1].type != PARM_TYPE_BYTE 
+//                 && params[1].type != PARM_TYPE_UINT)        { p = "Checksum must be integer!\n"; }
+
+//         Post_Output(p, 0);
+//     }
+
+//    return NULL;
+
+    return Result_UInt(context, 123456789);   // indicate success
+}
+
+
+// PRIVATE void load_buff_read_done(read_buff_t* buff)
+// {
+//     UNUSED(buff);
+
+//     printf("%s: bigbuff: '%s'\n", __func__, bigbuff);
+
+//     bool result = Process_Config(bigbuff, false);
+
+//     if (result)
+//     {
+//         if (Save_Config(bigbuff) == PICO_OK)                // Write config to flash.
+//         {
+//             watchdog_reboot(0, 0, 0);   // !!!! REBOOT NOW !!!!
+//         }
+//         else { POST_ERROR("CANT SAVE CONFIG!\n"); }
+//     }
+
+//     if (result) { snprintf(bigbuff, sizeof(bigbuff), "Success.\n"); }
+//     else        
+//     {
+//         const char* bptr = skip_first_line(bigbuff);
+//         size_t len = strlen(bptr);
+//         int checksum = calc_checksum(bptr, len);
+
+//          snprintf(bigbuff, sizeof(bigbuff), "Fail: %d, Size: %zu, Check: %d\n", result, len, checksum); 
+//     }
+//     Post_Output(bigbuff, 0);
+// }
+
+
+PUBLIC const atom_t* do_load_command(context_t* context, const command_t* cmd, size_t argc, const atom_t* argv)
+{
+    UNUSED(cmd);
+    UNUSED(argc);
+    UNUSED(argv);
+    UNUSED(context);  
+
+//     if (  (num_params >= 1)
+//        && (params[0].type == PARM_TYPE_BYTE || params[0].type == PARM_TYPE_UINT) )
+//     {
+//         size_t blen = params[0].data.ui;
+// //        char* bptr = bigbuff;
+
+//         if (blen > 0 && blen < (sizeof(bigbuff) - 1))
+//         {
+//             printf("%s: Start to read buffer.  Size %zu\n", __func__, blen);
+// //            Parser_Start_Read_Buffer(bptr, blen + 1, load_buff_read_done);
+//         }
+//         else { if (blen == 0) { POST_ERROR("len is zero!"); } else { POST_ERROR("len too long!"); } }
+//     }
+//     else
+//     {
+//         const char* p = "unknown error\n";
+
+//              if (  params[0].type == PARM_TYPE_UNDEFINED)   { p = "Expecting a size!\n";         }
+//         else if (  params[0].type != PARM_TYPE_BYTE 
+//                 && params[0].type != PARM_TYPE_UINT)        { p = "Size must be integer!\n";     }
+
+//         Post_Output(p, 0);
+//     }
+    return NULL;
+}
+
+
+//---------------------------------------------------------------------------------------------------------------------------------------
+//
+// PUBLIC atom_t* do_parms_command(eval_context_t* context, command_t* cmd, size_t argc, const expression_t** argv)
+// {
+//     UNUSED(context);
+//     UNUSED(cmd);
+
+//     char bigbuff[1024];
+//     char *bufp = bigbuff;
+//     size_t size = sizeof(bigbuff);
+
+//     int len = snprintf(bufp, size, "PARMS: %zu\n", argc);
+
+//     if (len > 0)
+//     {
+//         bufp += len;
+//         size -= (size_t)len;
+//     }
+
+//     for (size_t i = 0; i < argc && size > 1; ++i)
+//     {
+//         expression_dump(argv[i]);
+
+//         len = snprintf(bufp, size, "arg[%zu]\n", i);
+
+//         if (len > 0)
+//         {
+//             bufp += len;
+//             size -= (size_t)len;
+//         }
+//     }
+
+//     Post_Output(bigbuff, 0);
+
+//     return NULL;
+// }
+
+
+//---------------------------------------------------------------------------------------------------------------------------------------
+//
+// PUBLIC atom_t* do_pin_command(eval_context_t* context, command_t* cmd, size_t argc, const expression_t** argv)
+// {
+//     UNUSED(context);
+//     UNUSED(cmd);
+
+//     char bigbuff[1024];
+//     char *bufp = bigbuff;
+//     size_t size = sizeof(bigbuff);
+
+//     int len = snprintf(bufp, size, "PIN: %zu\n", argc);
+
+//     if (len > 0)
+//     {
+//         bufp += len;
+//         size -= (size_t)len;
+//     }
+
+//     for (size_t i = 0; i < argc && size > 1; ++i)
+//     {
+//         expression_dump(argv[i]);
+
+//         len = snprintf(bufp, size, "arg[%zu]\n", i);
+
+//         if (len > 0)
+//         {
+//             bufp += len;
+//             size -= (size_t)len;
+//         }
+//     }
+
+//     Post_Output(bigbuff, 0);
+
+//     return NULL;
+// }
+
+
+//---------------------------------------------------------------------------------------------------------------------------------------
+//
+PUBLIC const atom_t* do_config_command(context_t* context, const command_t* cmd, size_t argc, const atom_t* argv)
+{
+    UNUSED(context); UNUSED(cmd); UNUSED(argc); UNUSED(argv);
+// atom 48, expr 24, exprl 8, cmd 32, var 72
+    printf("\n\natom %d, cmd %d, var %d\n\n", 
+        sizeof(atom_t), sizeof(command_t), sizeof(variable_t) );
+
+    // char* config = Config_File();
+
+    // if (*config != 0xFF)
+    // {
+    //     snprintf(bigbuff, sizeof(bigbuff), "CONFIG:\n");
+    //     size_t len = strlen(bigbuff);
+    //     Post_Output(bigbuff, 0);
+
+    //     size_t config_len = strlen(config);
+
+    //     // NOTE: config lives in its own (flash) buffer, not in bigbuff, so
+    //     // checking it against sizeof(bigbuff) doesn't actually bound it.
+    //     // Replace CONFIG_FILE_MAX_LEN with whatever real limit Config_File()
+    //     // guarantees (flash page size, etc.) so this guard means something.
+    //     if (config_len > 0 && config_len < CONFIG_FILE_MAX_LEN)
+    //     {
+    //         Post_Output(config, 0);
+    //     }
+    //     else
+    //     {
+    //         size_t elen = snprintf(bigbuff + len, sizeof(bigbuff) - len, "CONFIG FILE TOO LONG!\n");
+    //         Post_Output(bigbuff + len, elen);
+    //     }
+
+    //     Post_Output("\n", 1);        // Print trailing carriage return.
+    // }
+    // else Post_Output("No Config.\n", 11);
+    return NULL;
+}
+
+
+// End of file: commands.c
+
+    // {"RESE", 0, COMMAND_MATCH_RESET}, 
+    // {"BLAC", 0, MATCH_BLACK}, 
+    // {"BLOB", 0, MATCH_LOAD_BLOB}, 
+    // {"BLST", 0, MATCH_STAGE_BLOB}, 
+    // {"BLBA", 0, MATCH_ACTIVATE_BLOB}, 
+    // {"XBLB", 0, MATCH_EXPORT_BLOB},
+
+    // {"SCEN", 0, MATCH_SCENE}, 
+    // {"SHOW", 0, MATCH_SHOW}, 
+    // {"UPDA", 0, MATCH_UPDATE}, 
+
+    // {"TRIG", 0, MATCH_TRIGGER}, 
+    // {"INTR", 0, MATCH_INTERRUPT},
+    // {"QUEU", 0, MATCH_QUEUE}, 
+
+    // {"GETV", 0, MATCH_GETV}, 
+    // {"SETV", 0, MATCH_SETV}, 
+    // {"SETQ", 0, MATCH_SETQ}, 
+
+    // {"LOAD", 0, MATCH_LOAD},
+    // {"LDWT", 0, MATCH_LOAD_WAIT},
+    // {"SAVE", 0, MATCH_SAVE},
+    // {"ERAS", 0, MATCH_ERASE},
+
+    // {"DUMP", 0, MATCH_DUMP},
+
+    // {"SPHY", 0, MATCH_SPHY}, 
+
+//    {"SENG", 0, MATCH_SENG}, 
+//    {"PHYS", 0, MATCH_PHYS}, 
+//    {"BRIG", 0, MATCH_BRIGHTNESS}, 
+//    {"DEBU", 0, MATCH_DEBUG},
+
+
+//    MATCH_RESET,        // Stop all engines and set to no blob loaded.
+//     MATCH_BLACK,        // All leds black (stop running blob and clears queue)
+
+// // - Variables.
+
+//     MATCH_GETV,         // Get variable.
+//     MATCH_SETV,         // Set variable.
+//     MATCH_SETQ,         // Set variable (quiet).
+
+// // - Blobs.
+
+//     MATCH_LOAD_BLOB,     // Loads a new blob.  Start running.
+//     MATCH_STAGE_BLOB,    // Loads a new blob.  Waits for activate to start running.
+//     MATCH_ACTIVATE_BLOB, // Start running new blob.
+//     MATCH_EXPORT_BLOB,   // Export current blob.
+
+//     MATCH_LOAD,         // Load flash blob to RAM.
+//     MATCH_LOAD_WAIT,    // Load flash blob to RAM.  Wait for activate to start running.
+//     MATCH_SAVE,         // Save RAM blob to flash.
+//     MATCH_ERASE,        // Erase flash page.
+
+// // Scenes.
+
+//     MATCH_SCENE,        // Set leds to scene from terminal.
+//     MATCH_SHOW,         // Set leds to scene from loaded blob.
+//     MATCH_UPDATE,       // Update leds that need updaing.
+
+// // Events.
+
+//     MATCH_TRIGGER,      // Trigger a program to start running immediately.
+//     MATCH_INTERRUPT,    // Halt running program, run new program, then resume halted program.
+//     MATCH_QUEUE,        // Queue a program to start running after current program completes.
+
+// // Instrumentation.
+
+//     MATCH_DUMP,         // Dump debug info.
+
+// // Dregs.
+
+//     MATCH_SPHY,         // Set the current led array to use.
+// //    MATCH_BRIGHTNESS,   // Set led brighness (0.0 -> 1.0)
+// //    MATCH_SENG,         // Set the current engine to use.
+// //    MATCH_DEBUG,        // Set debug mask.
+//PRIVATE void parm_to_string(atom_t* parm)
+// {
+//     switch (parm->type)
+//     {
+//         case PARM_TYPE_UNDEFINED:
+//         {
+//             printf("???");
+//             break;
+//         }
+//         case PARM_TYPE_BYTE:      // unsigned 8-bit integer.
+//         {
+//             uint8_t val = parm->data.b;
+
+//             if (parm->flag == PARM_FLAG_IS_BINARY)
+//             {
+//                 char bin[33];
+//                 printf("0b%s", to_binary_trim(val, bin));
+//             }
+//             else if (parm->flag == PARM_FLAG_IS_CHARACTER )
+//             {
+//                 printf("'%c'", val);
+//             }
+//             else if (parm->flag == PARM_FLAG_IS_HEXIDECIMAL )
+//             {
+//                 printf("0x%X", val);
+//             }
+//             else
+//             {
+//                 printf("%d", val);
+//             }
+//             break;
+//         }
+//         case PARM_TYPE_INT:       // signed 32-bit integer.
+//         {
+//             printf("%d", parm->data.i);
+//             break;
+//         }
+//         case PARM_TYPE_UINT:      // unsigned 32-bit integer.
+//         {
+//             uint32_t val = parm->data.ui;
+
+//             if (parm->flag == PARM_FLAG_IS_BINARY)
+//             {
+//                 char bin[33];
+//                 printf("0b%s", to_binary_trim(val, bin));
+//             }
+//             else if (parm->flag == PARM_FLAG_IS_HEXIDECIMAL )
+//             {
+//                 printf("0x%X", val);
+//             }
+//             else
+//             {
+//                 printf("%u", val);
+//             }
+//             break;
+//         }
+//         case PARM_TYPE_FLOAT:     // Floating point.
+//         {
+//             printf("%f", parm->data.f);
+//             break;
+//         }
+//         case PARM_TYPE_WORD:
+//         {
+//             printf("\"%s\"", parm->data.word);
+//             break;
+//         }
+//         default:
+//         {
+//             printf("?%d?\n", parm->type);
+//             break;
+//         }
+//     }
+// }
+//---------------------------------------------------------------------------------------------------------------------------------------
+//
+// void comp_buff_read_done(read_buff_t* buff)
+// {
+//     printf("%s: bigbuff: '%s'\n", __func__, bigbuff);
+//     //int len = strlen(bigbuff);
+
+//     const char* bptr = skip_first_line(bigbuff);
+//     int len1 = strlen(bptr);
+
+//     int checksum = calc_checksum(bptr, len1);
+
+//     const char* cptr = skip_first_line(config_buff);
+//     int len2 = strlen(cptr);
+
+//     if (len1 != len2) { printf("%s: lengths do not match!  len %d, len %d\n", __func__, len1, len2); }
+
+//     int match = strncmp(bptr, cptr, len2);
+
+//     printf("%s: match %d\n", __func__, match);
+
+//     snprintf(bigbuff, sizeof(bigbuff), "Result: %d, Size: %d, Check: %d\n", match, len1, checksum);
+//     post_output(bigbuff, strlen(bigbuff));
+// }
+
+
+// PRIVATE void do_comp_command(matcher_item_t*match, size_t num_params, atom_t* params)
+// {
+//     if (  (num_params >= 2)
+//        && (params[0].type == PARM_TYPE_BYTE || params[0].type == PARM_TYPE_UINT)
+//        && (params[1].type == PARM_TYPE_BYTE || params[1].type == PARM_TYPE_UINT) )
+//     {
+//         size_t len = params[0].data.ui;
+//         uint8_t* ptr = bigbuff;
+//         size_t buff_size = params[0].data.ui;
+
+//         if (buff_size > sizeof(bigbuff))
+//             buff_size = sizeof(bigbuff);
+//         if (buff_size == 0)
+//             buff_size = 1;   // ensure snprintf writes a null
+
+//         snprintf(bigbuff, buff_size, "ABLE %d %d\n", len, params[1].data.ui);
+
+//         size_t slen = strlen(bigbuff);
+
+//         ptr += slen;
+
+//         if (slen >= sizeof(bigbuff) || buff_size > sizeof(bigbuff) - slen - 1)
+//         {
+//             buff_size = sizeof(bigbuff) - slen - 1;
+//         }
+
+//         printf("%s: Start to read buffer.  Size %d\n", __func__, buff_size);
+
+//         Parser_Set_Read_Buffer(ptr, buff_size, comp_buff_read_done);
+//     }
+//     else
+//     {
+//         const char* p = NULL;
+
+//              if (params[0].type == PARM_TYPE_UNDEFINED)                                { p = "Expecting a size!\n";         }
+//         else if (params[0].type != PARM_TYPE_BYTE && params[0].type != PARM_TYPE_UINT) { p = "Size must be integer!\n";     }
+//         else if (params[1].type == PARM_TYPE_UNDEFINED)                                { p = "Expecting a checksum!\n";     }
+//         else if (params[1].type != PARM_TYPE_BYTE && params[1].type != PARM_TYPE_UINT) { p = "Checksum must be integer!\n"; }
+//         else                                                                           { p = "unknown error\n";             }
+
+//         post_output(p, strlen(p));
+//     }
+// }
+
+/*
+// PRIVATE const uint8_t* config_buff = "\
+// // ABLE 76 5286\n\
+// // ADV ABLEBIT111\n\
+// // PIN LED 13 12 11 0 led1 My second led\n\
+// // PIN IN 16 in1 input one";
+*/
+
+// //---------------------------------------------------------------------------------------------------------------------------------------
+// //
+// PRIVATE void test_buff(const char* buff)
+// {
+//     printf("%s: buff: '%s'\n", __func__, buff);
+
+//     const char* ptr = skip_first_line(buff);
+    
+//     int len = strlen(ptr);
+//     int i = calc_checksum(ptr, len);
+
+//     bool result = Process_Config(buff, false);
+
+//     snprintf(bigbuff, sizeof(bigbuff), "Result: %d, Size: %d, Check: %d\n", result, len, i);
+//     post_output(bigbuff, strlen(bigbuff));
+// }
+
+
+// //---------------------------------------------------------------------------------------------------------------------------------------
+// //
+// PRIVATE void do_bcheck_command(matcher_item_t*match, size_t num_params, atom_t* params)
+// {
+//     test_buff(config_buff);
+// }
+
+
+    // {false, "bcheck", 0, ALT(MATCH_CODE_BCHECK), do_bcheck_command, NIL},
+    // {false, "comp",   0, ALT(MATCH_CODE_COMP  ), do_comp_command,   NIL},
+    // {false, "test",   0, ALT(MATCH_CODE_TEST  ), do_test_command,   NIL},
+
+
+
+================================================================================
+FILE: cmd_palette.c
+================================================================================
+
+// File: cmd_palette.c
+//
+// palette                      list all palettes
+// palette <id>                 show one palette
+// palette <id> <clause>...     clauses are applied left to right
+//
+//   new <count>                create or replace: <count> colors, one set, all black
+//   free                       delete the palette
+//   addset                     copy the current set and make the copy current
+//   use <set>                  select the current set
+//   fill <color>               fill the current set
+//   pattern <color>...         repeat a color sequence over the current set
+//   set <index> <color>        write one color (repeatable)
+//   gradient <first> <last>    blend between the colors already at those two indices
+//   get <index>                return one color
+//
+// Colors are 0x00RRGGBB.
+
+#include "common.h"
+#include "cmd_palette.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "atom.h"
+#include "command.h"
+#include "error.h"
+//#include "malloc_stats.h"
+#include "print.h"
+#include "variables.h"
+
+
+#define PALETTE_MAX         16
+#define PALETTE_SET_MAX     8
+#define PALETTE_COLOR_MAX   256
+#define PALETTE_PATTERN_MAX 32
+#define COLOR_MASK          UINT32_C(0x00FFFFFF)
+
+
+typedef enum
+{
+    PAL_NEW = 1,
+    PAL_FREE,
+    PAL_ADDSET,
+    PAL_USE,
+    PAL_FILL,
+    PAL_PATTERN,
+    PAL_SET,
+    PAL_GRADIENT,
+    PAL_GET,
+
+} PALETTE_CODE;
+
+
+typedef struct
+{
+    size_t    count;                        // colors per set, 0 = unused slot
+    size_t    nsets;
+    size_t    current;
+    uint32_t* sets[PALETTE_SET_MAX];
+
+} palette_t;
+
+
+PRIVATE palette_t palettes[PALETTE_MAX];
+
+
+// NULL-terminated: find_keyword() in parser.c relies on it.
+//
+PUBLIC const keyword_t palette_keywords[] =
+{
+    {"new",      PAL_NEW,      1, 1,                        0,         NULL, "Create a palette."},
+    {"free",     PAL_FREE,     0, 0,                        0,         NULL, "Delete a palette."},
+    {"addset",   PAL_ADDSET,   0, 0,                        0,         NULL, "Add a color set."},
+    {"use",      PAL_USE,      1, 1,                        KW_REPEAT, NULL, "Select a color set."},
+    {"fill",     PAL_FILL,     1, 1,                        KW_REPEAT, NULL, "Fill with one color."},
+    {"pattern",  PAL_PATTERN,  1, COMMAND_ARITY_VARIADIC,   KW_REPEAT, NULL, "Repeat colors."},
+    {"set",      PAL_SET,      2, 2,                        KW_REPEAT, NULL, "Write one color."},
+    {"gradient", PAL_GRADIENT, 2, 2,                        KW_REPEAT, NULL, "Blend a range."},
+    {"get",      PAL_GET,      1, 1,                        0,         NULL, "Read one color."},
+    {NULL}
+};
+
+
+//---------------------------------------------------------------------------------------------------------------------------------------
+// Atom helpers
+//
+PRIVATE bool atom_u32(const atom_t* a, uint32_t* out)
+{
+    if (Atom_To_U32(a, out)) { return true; }
+
+    POST_ERROR("palette: expected a number");
+    return false;
+}
+
+
+// Collect the values belonging to one keyword record.
+//
+PRIVATE bool clause_values(const atom_t* rec, uint32_t* vals, size_t max, size_t* n)
+{
+    *n = 0;
+
+    for (const atom_t* a = rec->data.call.args; a; a = RLINK_NEXT(a))
+    {
+        if (*n >= max) { POST_ERROR("palette: too many values"); return false; }
+        if (!atom_u32(a, &vals[*n])) { return false; }
+        (*n)++;
+    }
+
+    return true;
+}
+
+
+//---------------------------------------------------------------------------------------------------------------------------------------
+// Palette operations
+//
+PRIVATE void palette_free(palette_t* p)
+{
+    for (size_t s = 0; s < p->nsets; s++) { free(p->sets[s]); }
+    memset(p, 0, sizeof *p);
+}
+
+
+PRIVATE bool palette_new(palette_t* p, size_t count)
+{
+    if (count < 1 || count > PALETTE_COLOR_MAX) { POST_ERROR("palette: count must be 1..%d", PALETTE_COLOR_MAX); return false; }
+
+    uint32_t* colors = calloc(count, sizeof *colors);
+    if (!colors) { POST_ERROR("palette: out of memory"); return false; }
+
+    palette_free(p);            // only after the allocation succeeds
+
+    p->count   = count;
+    p->nsets   = 1;
+    p->sets[0] = colors;
+
+    return true;
+}
+
+
+PRIVATE bool palette_add_set(palette_t* p)
+{
+    if (p->nsets >= PALETTE_SET_MAX) { POST_ERROR("palette: no free color sets"); return false; }
+
+    uint32_t* colors = malloc(p->count * sizeof *colors);
+    if (!colors) { POST_ERROR("palette: out of memory"); return false; }
+
+    memcpy(colors, p->sets[p->current], p->count * sizeof *colors);
+
+    p->current          = p->nsets++;
+    p->sets[p->current] = colors;
+
+    return true;
+}
+
+
+PRIVATE bool check_index(const palette_t* p, uint32_t index)
+{
+    if (index < p->count) { return true; }
+
+    POST_ERROR("palette: index %u out of range", (unsigned)index);
+    return false;
+}
+
+
+PRIVATE void palette_gradient(uint32_t* c, uint32_t first, uint32_t last)
+{
+    uint32_t a = c[first];
+    uint32_t b = c[last];
+    uint32_t n = last - first;
+
+    for (uint32_t i = 1; i < n; i++)
+    {
+        uint32_t out = 0;
+
+        for (unsigned shift = 0; shift < 24; shift += 8)
+        {
+            uint32_t ca = (a >> shift) & 0xFF;
+            uint32_t cb = (b >> shift) & 0xFF;
+
+            out |= ((ca * (n - i) + cb * i + n / 2) / n) << shift;
+        }
+
+        c[first + i] = out;
+    }
+}
+
+//---------------------------------------------------------------------------------------------------------------------------------------
+// Listing. 'arg' points to one palette id, or is NULL for all.
+//
+PRIVATE const atom_t* do_Dump_Palettes(context_t* context, char** msgp, size_t* lenp, const char* glob, void* arg)
+{
+    UNUSED(glob);
+    const uint32_t* only = arg;
+
+    BUFF_WRITER_START(msgp, lenp);
+
+    for (uint32_t id = 0; id < PALETTE_MAX; id++)
+    {
+        const palette_t* p = &palettes[id];
+
+        if (!p->count || (only && *only != id)) { continue; }
+
+        BUFF_WRITER_PRINTF("palette %u: %zu colors, set %zu of %zu\n",
+                           (unsigned)id, p->count, p->current, p->nsets);
+
+        if (only)
+        {
+            for (size_t i = 0; i < p->count; i++)
+            {
+                BUFF_WRITER_PRINTF("  [%3zu] 0x%06lX\n", i, (unsigned long)p->sets[p->current][i]);
+            }
+        }
+    }
+
+    BUFF_WRITER_END(msgp, lenp);
+
+    return Result_CString(context, "do_Dump_Palettes");
+}
+
+
+//---------------------------------------------------------------------------------------------------------------------------------------
+//
+PUBLIC const atom_t* do_palette_command(context_t* context, const command_t* cmd, size_t argc, const atom_t* argv)
+{
+    UNUSED(cmd);
+
+    if (!argc) { return Apply_Output(context, do_Dump_Palettes, "*", NULL); }
+
+    uint32_t id;
+
+    if (argv[0].type == ATOM_TYPE_KEYWORD) { POST_ERROR("palette: id required"); return NULL; }
+    if (!atom_u32(&argv[0], &id))          { return NULL; }
+    if (id >= PALETTE_MAX)                 { POST_ERROR("palette: id must be 0..%d", PALETTE_MAX - 1); return NULL; }
+
+    palette_t* p = &palettes[id];
+
+    if (argc == 1)
+    {
+        if (!p->count) { POST_ERROR("palette %u does not exist", (unsigned)id); return NULL; }
+        return Apply_Output(context, do_Dump_Palettes, "*", &id);
+    }
+
+    atom_t* result = NULL;
+
+    for (size_t i = 1; i < argc; i++)
+    {
+        const atom_t* rec = &argv[i];
+
+        if (rec->type != ATOM_TYPE_KEYWORD) { POST_ERROR("palette: unexpected argument"); return NULL; }
+
+        const keyword_t* kw = rec->data.call.keyword;
+        uint32_t         v[PALETTE_PATTERN_MAX];
+        size_t           n;
+
+        if (!clause_values(rec, v, PALETTE_PATTERN_MAX, &n)) { return NULL; }
+
+        if (kw->code == PAL_NEW)
+        {
+            if (!palette_new(p, v[0])) { return NULL; }
+            continue;
+        }
+
+        if (!p->count) { POST_ERROR("palette %u does not exist", (unsigned)id); return NULL; }
+
+        uint32_t* colors = p->sets[p->current];
+
+        switch (kw->code)
+        {
+            case PAL_FREE:   { palette_free(p); break; }
+            case PAL_ADDSET: { if (!palette_add_set(p)) { return NULL; } break; }
+
+            case PAL_USE:
+            {
+                if (v[0] >= p->nsets) { POST_ERROR("palette: no set %u", (unsigned)v[0]); return NULL; }
+                p->current = v[0];
+                break;
+            }
+            case PAL_FILL:
+            case PAL_PATTERN:
+            {
+                for (size_t j = 0; j < p->count; j++) { colors[j] = v[j % n] & COLOR_MASK; }
+                break;
+            }
+            case PAL_SET:
+            {
+                if (!check_index(p, v[0])) { return NULL; }
+                colors[v[0]] = v[1] & COLOR_MASK;
+                break;
+            }
+            case PAL_GRADIENT:
+            {
+                if (!check_index(p, v[0]) || !check_index(p, v[1])) { return NULL; }
+                if (v[0] >= v[1]) { POST_ERROR("palette: gradient needs first < last"); return NULL; }
+                palette_gradient(colors, v[0], v[1]);
+                break;
+            }
+            case PAL_GET:
+            {
+                if (!check_index(p, v[0])) { return NULL; }
+
+                result = Atom_New(context);
+                if (!result) { POST_ERROR("out of atoms"); return NULL; }
+
+                result->type    = ATOM_TYPE_UINT;
+                result->flags   = ATOM_FLAG_IS_HEXIDECIMAL;
+                result->data.ui = colors[v[0]];
+                break;
+            }
+            default: { POST_ERROR("palette: unknown clause"); return NULL; }
+        }
+    }
+
+    return result ? result : Result_CString(context, "OK");
+}
+
+
+// End of file: cmd_palette.c
+
+
+
+================================================================================
+FILE: cmd_palette.h
+================================================================================
+
+// File: cmd_palette.h
+
+#ifndef CMD_PALETTE_H
+#define CMD_PALETTE_H
+
+#include "command.h"
+
+extern const keyword_t palette_keywords[];
+
+#define SIG_PALETTE_STR "LIST [ATTR | CMDS | VARS]"
+
+#define HELP_PALETTE_STR \
+    "LIST ATTR - Display list of Attr Servers.\n"\
+    "LIST CMDS - Display list of commands.\n"\
+    "LIST STAT - Display malloc heap stats.\n"\
+    "LIST VARS - Display list of variables."
+
+extern CMD_COOKED_PROTO(do_palette_command);
+
+#endif // CMD_PALETTE_H
+
+// End of file: cmd_palette.h
+
+
+
+================================================================================
+FILE: cmd_parms.c
+================================================================================
+
+// File: cmd_parms.c
+
+#include "common.h"
+#include "cmd_parms.h"
+
+#include <string.h>
+#include "print.h"
+#include "shell.h"
+
+//==========================================================================================================================
+//
+PUBLIC const atom_t* do_parms_command(context_t* context, const command_t* cmd, size_t argc, const atom_t** argv)
+{
+    UNUSED(context);
+    UNUSED(cmd);
+
+    if (Balloc_Reserve(context->heap))
+    {
+        char* msg = Balloc_Top(context->heap);
+        char* msgp = msg;
+        size_t len = Balloc_Left(context->heap);
+
+        BUFF_WRITER_WRITE(&msgp, &len, "PARMS: %zu\n", argc);
+
+        for (size_t i = 0; i < argc && len > 1; ++i)
+        {
+            BUFF_WRITER_WRITE(&msgp, &len, "arg[%zu]\n", i);
+            Dump_Expr(argv[i], &msgp, &len);
+        }
+
+        len = strlen(msg) + 1;           // Including the null.
+
+        Balloc_Release(context->heap);
+
+        if (len > 1) 
+        {
+            Balloc(context->heap, len);
+            DBG(0, DEBUG_COMMAND, "%s\n", msg);
+            return Result_CString(context, msg);
+        }
+    }
+
+    return NULL;
+}
+
+
+// End of file: cmd_parms.c
+
+
+
+================================================================================
+FILE: cmd_parms.h
+================================================================================
+
+// File: cmd_parms.h
+
+#ifndef CMD_PARMS_H
+#define CMD_PARMS_H
+
+#include "command.h"
+
+#define SIG_PARMS_STR \
+    "PARMS [<expr> ...]\n"
+
+#define HELP_PARMS_STR \
+    "PARMS ...ATTR - Display list of commands.\n"\
+    "LIST CMDS - Display list of commands.\n"\
+    "LIST VARS - Display list of variables.\n"
+
+extern CMD_RAW_PROTO(do_parms_command);
+
+#endif // CMD_PARMS_H
+
+// End of file: cmd_parms.h
+
+
+
+================================================================================
+FILE: cmd_print.c
+================================================================================
+
+// File: cmd_print.c
+
+#include "common.h"
+#include "cmd_print.h"
+
+// #include <string.h>
+
+#include "print.h"
+// #include "shell.h"
+#include "nus_service.h"
+
+
+//==========================================================================================================================
+//
+PUBLIC const atom_t* do_print_command(context_t* context, const command_t* cmd, size_t argc, const atom_t* argv)
+{
+    UNUSED(cmd);
+    UNUSED(argc);
+
+    if (Balloc_Reserve(context->heap))
+    {
+        char* msg = Balloc_Top(context->heap);
+        char* msgp = msg;
+        size_t len = Balloc_Left(context->heap);
+
+        Print_Atom(argv, &msgp, &len, true);
+        Balloc_Release(context->heap);
+
+        len = strlen(msg) + 1;           // Including the null.
+
+        if (len > 1) 
+        {
+            Balloc(context->heap, len);
+            DBG(0, DEBUG_COMMAND, "%s\n", msg);
+
+            Post_Output(msg, len);     // Actually do the printing.
+
+            return Result_CString(context, msg);
+        }
+    }
+
+    return NULL;
+}
+
+
+// End of file: cmd_print.c
+
+
+
+================================================================================
+FILE: cmd_print.h
+================================================================================
+
+// File: cmd_print.h
+
+#ifndef CMD_PRINT_H
+#define CMD_PRINT_H
+
+#include "command.h"
+
+#define SIG_PRINT_STR \
+    "PRINT [<expr> ...]\n"
+
+#define HELP_PRINT_STR \
+    "PRINT...\n"
+
+extern CMD_COOKED_PROTO(do_print_command);
+
+#endif // CMD_PRINT_H
+
+// End of file: cmd_print.h
+
+
+
+================================================================================
+FILE: cmd_repeat.c
+================================================================================
+
+// File: cmd_repeat.c
+
+#include "common.h"
+#include "cmd_repeat.h"
+
+#include <stdint.h>
+
+#include "atom.h"
+#include "balloc.h"
+#include "error.h"
+#include "evaluator.h"
+#include "parser.h"
+
+
+
+//==========================================================================================================================
+// Helpers
+//==========================================================================================================================
+
+PRIVATE bool repeat_is_punct(const atom_t* atom, char ch)
+{
+    return atom &&
+           atom->type == ATOM_TYPE_PUNCT &&
+           atom->data.word[0] == ch;
+}
+
+//==========================================================================================================================
+// Argument parser
+//
+// Syntax:
+//
+//     REPEAT <count> : <statement>; <statement>; ...
+//
+// The parser constructs two arguments:
+//
+//     argv[0] = count expression
+//     argv[1] = ATOM_TYPE_LIST containing the statement ASTs
+//
+// The complete remainder of the line belongs to REPEAT.
+//
+//==========================================================================================================================
+
+PUBLIC bool repeat_arg_parser(
+    parser_t* parser,
+    atom_t* atom,
+    const command_t* cmd)
+{
+    UNUSED(cmd);
+
+    if (!parser || !atom)
+    {
+        return POST_ERROR("REPEAT: invalid parser arguments");
+    }
+
+    atom->data.call.args = NULL;
+
+    // Parse iteration count.
+
+    if (!parser->cur)
+    {
+        return POST_ERROR("REPEAT: missing count");
+    }
+
+    atom_t* count = Parser_Parse_Expression(parser, 0);
+
+    if (!count)
+    {
+        return false;
+    }
+
+    // Require ':' between count and body.
+
+    if (!repeat_is_punct(parser->cur, ':'))
+    {
+        return POST_ERROR("REPEAT: expected ':' after count");
+    }
+
+    Parser_Next(parser);
+
+    // Allocate the body list.
+
+    atom_t* body = Atom_New(parser->context);
+
+    if (!body)
+    {
+        return POST_ERROR("REPEAT: out of memory");
+    }
+
+    body->type = ATOM_TYPE_LIST;
+    body->data.list.head = NULL;
+    body->next = 0;
+
+    // Link the two command arguments.
+
+    count->next = PTR_RLINK(count, body);
+    atom->data.call.args = count;
+
+    atom_t* tail = NULL;
+    size_t statement_count = 0;
+
+    // Parse all remaining statements.
+
+    while (parser->cur)
+    {
+        // Skip empty statements.
+
+        if (repeat_is_punct(parser->cur, ';'))
+        {
+            Parser_Next(parser);
+            continue;
+        }
+
+        // Each statement gets its own operator budget.
+
+        parser->ops = 0;
+
+        atom_t* statement =
+            Parser_Parse_Expression(parser, 0);
+
+        if (!statement)
+        {
+            return false;
+        }
+
+        statement->next = 0;
+
+        // Append statement to body.
+
+        if (tail)
+        {
+            tail->next = PTR_RLINK(tail, statement);
+        }
+        else
+        {
+            body->data.list.head = statement;
+        }
+
+        tail = statement;
+        ++statement_count;
+
+        // A statement must end at ';' or end of line.
+
+        if (!parser->cur)
+        {
+            break;
+        }
+
+        if (!repeat_is_punct(parser->cur, ';'))
+        {
+            return POST_ERROR(
+                "REPEAT: expected ';' between statements"
+            );
+        }
+
+        Parser_Next(parser);
+    }
+
+    if (statement_count == 0)
+    {
+        return POST_ERROR("REPEAT: missing statement body");
+    }
+
+    return true;
+}
+
+//==========================================================================================================================
+// REPEAT command
+//
+// argv[0] = count expression
+// argv[1] = statement list
+//
+//==========================================================================================================================
+
+PUBLIC const atom_t* do_repeat_command(
+    context_t* context,
+    const command_t* cmd,
+    size_t argc,
+    const atom_t** argv)
+{
+    UNUSED(cmd);
+
+    if (!context || !argv || argc != 2)
+    {
+        return Result_Error(
+            context,
+            "REPEAT requires count and statement body"
+        );
+    }
+
+    // Evaluate count exactly once.
+
+    const atom_t* count_atom =
+        Eval_Expression(context, argv[0]);
+
+    if (!count_atom)
+    {
+        return NULL;
+    }
+
+    // Require an integer count.
+
+    int64_t signed_count;
+
+    if (!Atom_To_I64(count_atom, &signed_count))
+    {
+        return Result_Error(
+            context,
+            "REPEAT count must be an integer"
+        );
+    }
+
+    if (signed_count < 0)
+    {
+        return Result_Error(
+            context,
+            "REPEAT count cannot be negative"
+        );
+    }
+
+    if (signed_count > REPEAT_MAX_COUNT)
+    {
+        return Result_Error(
+            context,
+            "REPEAT count exceeds maximum"
+        );
+    }
+
+    uint32_t count = (uint32_t)signed_count;
+
+    // Validate body.
+
+    const atom_t* body = argv[1];
+
+    if (!body ||
+        body->type != ATOM_TYPE_LIST ||
+        !body->data.list.head)
+    {
+        return Result_Error(
+            context,
+            "REPEAT requires a statement body"
+        );
+    }
+
+    const atom_t* statements = body->data.list.head;
+    const balloc_h arena = context->heap;
+
+    for (uint32_t i = 0; i < count; ++i)    // Execute the complete body for every iteration.
+    {
+        itch_t itch;
+        const bool marked = Itch_Mark(arena, &itch);
+        const atom_t* result = Eval_Expr_List(context, statements);
+
+        if (!result) { return NULL; }
+
+        if (marked && !Itch_Scratch(&itch))
+        {
+            return Result_Error(context, "REPEAT: arena cleared by body");
+        }
+    }
+
+    return Result_Bool(context, true);
+}
+
+// End of file: cmd_repeat.c
+
+
+================================================================================
+FILE: cmd_repeat.h
+================================================================================
+
+// File: cmd_repeat.h
+
+#ifndef CMD_REPEAT_H
+#define CMD_REPEAT_H
+
+#include "command.h"
+
+#define REPEAT_MAX_COUNT 10000u
+
+#define SIG_REPEAT_STR \
+    "REPEAT <count> : <statement>; ... -> BOOL\n"
+
+#define HELP_REPEAT_STR \
+    "REPEAT <count> : <statement>; ... -> BOOL - " \
+    "Execute statements <count> times.\n"
+
+extern bool repeat_arg_parser(
+    parser_t* parser,
+    atom_t* atom,
+    const command_t* cmd
+);
+
+extern CMD_RAW_PROTO(do_repeat_command);
+
+#endif // CMD_REPEAT_H
+
+// End of file: cmd_repeat.h
+
+
+================================================================================
+FILE: cmd_return.c
+================================================================================
+
+// File: cmd_return.c
+
+#include "common.h"
+#include "cmd_return.h"
+
+// #include <string.h>
+
+// #include "print.h"
+// #include "shell.h"
+
+
+//==========================================================================================================================
+//
+PUBLIC const atom_t* do_return_command(context_t* context, const command_t* cmd, size_t argc, const atom_t* argv)
+{
+    UNUSED(cmd);
+
+    if (argc > 1) { return Result_Error(context, "RETURN only takes 1 argument!"); }
+
+    if (!argc) { return NULL; }
+
+    return argv;
+}
+
+
+// End of file: cmd_return.c
+
+
+
+================================================================================
+FILE: cmd_return.h
+================================================================================
+
+// File: cmd_return.h
+
+#ifndef CMD_RETURN_H
+#define CMD_RETURN_H
+
+#include "command.h"
+
+#define SIG_RETURN_STR \
+    "RETURN [<expr>]\n"
+
+#define HELP_RETURN_STR \
+    "PRINT...\n"
+
+extern CMD_COOKED_PROTO(do_return_command);
+
+#endif // CMD_RETURN_H
+
+// End of file: cmd_return.h
+
+
+
+================================================================================
+FILE: cmd_srvs.c
+================================================================================
+
+// File: cmd_srvs.c
+
+#include "common.h"
+#include "cmd_srvs.h"
+
+#include "error.h"
+#include "ABLE_service.h"
+
+#define MAX_PINS 8
+
+typedef enum
+{
+    LIST_OPTION_NONE = 0,
+    LIST_OPTION_CMDS,
+    LIST_OPTION_SRVS,
+    LIST_OPTION_VARS,
+
+} LIST_OPTION_CODE;
+
+
+//---------------------------------------------------------------------------------------------------------------------------------------
+//
+PRIVATE void setup_service(context_t* context, keyword_t* key)   //,    ** msgp, size_t* len, const char* glob, void* arg
+{
+    UNUSED(context);
+    UNUSED(key);
+//    return Result_CString(context, "do_Dump_Srvs_List");
+}
+
+
+PRIVATE keyword_t keyword_list[] = 
+{ 
+    {"IN",    IOTYPE_INPUT,  1,        1, 0, setup_service, "GPIO Input pin."},
+    {"OUT",   IOTYPE_OUTPUT, 1,        1, 0, setup_service, "GPIO Output pin."},
+    {"PWM",   IOTYPE_PWM,    1,        1, 0, setup_service, "PIN with PWM on it."},
+    {"OBUS",  IOTYPE_OUTBUS, 1, MAX_PINS, 0, setup_service, "Output buss."},
+    {"LED",   IOTYPE_LED,    4,        4, 0, setup_service, "LED with up to four PWMS."},
+    {"STRIP", IOTYPE_STRIP,  2,        3, 0, setup_service, "Strip of LEDS"},
+    {"SERVO", IOTYPE_SERVO,  1,        1, 0, setup_service, "PIN with Servo Motor."},
+};
+
+PRIVATE const keyword_array_t list_keywords = { ARRAY_SIZE(keyword_list), keyword_list };
+
+
+
+PRIVATE bool device_init(IOTYPE type, const char* name, uint32_t* port_pins, size_t pin_count, const char* desc)
+{
+    const ioserv_function_t* device = io_service_get_device(type);
+
+    if (device) { return device->init(name, port_pins, pin_count, desc); }
+
+    return false;
+}
+
+PRIVATE bool pin_is_ok(uint8_t pin)
+{
+    UNUSED(pin);
+// Add in the real pin allocations from PicoPins
+    return true;
+}
+
+//==========================================================================================================================
+//
+PUBLIC const atom_t* do_srvs_command(context_t* context, const command_t* match, size_t argc, const atom_t** argv)
+{
+    UNUSED(context);
+    UNUSED(match);
+
+    if (!argc) { return POST_ERROR("Must have at least a service name!"); }
+
+    const atom_t* atom = *argv;
+    keyword_t* keyword = Match_Argument_Key(&list_keywords, atom);
+
+    if (keyword && keyword->data) 
+    {
+        switch (keyword->code)
+        {
+            case IOTYPE_INPUT: case IOTYPE_OUTPUT: case IOTYPE_PWM: case IOTYPE_STRIP: case IOTYPE_LED: case IOTYPE_OUTBUS: case IOTYPE_SERVO: { break; }
+            default:
+            {
+                if (atom && atom->type == ATOM_TYPE_WORD)
+                {
+                    const char* name = atom->data.word;
+                    return POST_ERROR("Unknown service type '%s'!", name);
+                }
+                else { return POST_ERROR("Expecting service name!"); }
+            }
+        }
+
+        uint8_t expect = keyword->min_arity;
+        uint32_t pins[MAX_PINS];
+        size_t pin_count = 0;
+
+        if (expect)
+        {
+            if (expect > argc - 2)  { expect = argc - 2; }
+
+            while (pin_count < expect)
+            {
+                FLOAT_TYPE val = 0;
+
+                atom = argv[1 + pin_count];
+
+                if (Atom_To_Number(atom, &val))
+                {
+                    uint32_t pin = val;
+
+                    if (pin_is_ok(pin)) { pins[pin_count++] = pin; }
+                    else { return POST_ERROR("Invalid pin number %lu!", pin); }
+                }
+                else { return POST_ERROR("Expecting a pin number!"); }
+            }
+
+            atom = argv[1 + pin_count];
+
+            if (atom && atom->type == ATOM_TYPE_WORD)
+            {
+                const char* name = atom->data.word;
+
+                if (device_init(keyword->code, name, pins, pin_count, ""))
+                {
+                    return Result_Printf(context, "Starting '%s' -> '%s'", keyword->name, name);
+                }
+                else {return POST_ERROR("Cannot start service\n"); }
+            }
+        }
+    }
+
+    return NULL;
+}
+
+
+// End of file: cmd_srvs.c
+
+
+
+================================================================================
+FILE: cmd_srvs.h
+================================================================================
+
+// File: cmd_srvs.h
+
+#ifndef CMD_SRVS_H
+#define CMD_SRVS_H
+
+#include "command.h"
+
+#define SIG_SRVS_STR \
+    "SRVS ...\n"
+
+#define HELP_SRVS_STR \
+    "SRVS ...\n"
+
+extern CMD_RAW_PROTO(do_srvs_command);
+
+#endif // CMD_SRVS_H
+
+// End of file: cmd_srvs.h
+
+
+
+================================================================================
+FILE: cmd_table.c
+================================================================================
+
+// File: cmd_misc.c
+
+#include "common.h"
+#include "cmd_table.h"
+
+#include "cmd_bin.h"
+#include "cmd_char.h"
+#include "cmd_help.h"
+#include "cmd_hex.h"
+#include "cmd_if.h"
+#include "cmd_list.h"
+#include "cmd_print.h"
+#include "cmd_parms.h"
+#include "cmd_palette.h"
+#include "cmd_repeat.h"
+#include "cmd_return.h"
+#include "cmd_srvs.h"
+#include "cmd_test.h"
+#include "cmd_type.h"
+#include "cmd_watch.h"
+#include "cmd_when.h"
+
+
+PUBLIC CMD_COOKED_PROTO(do_check_command);
+#define SIG_CHECK_STR "CHECK"
+#define HELP_CHECK_STR "CHECK"
+
+PUBLIC CMD_COOKED_PROTO(do_config_command);
+#define SIG_CONFIG_STR "CONFIG"
+#define HELP_CONFIG_STR "CONFIG"
+
+PUBLIC CMD_COOKED_PROTO(do_load_command);
+#define SIG_LOAD_STR "LOAD"
+#define HELP_LOAD_STR "LOAD"
+
+// num_params == 0 passes params == NULL. Every command function must guard for this.
+
+PRIVATE command_t cmd_list[] = 
+{ 
+    {"BIN",    ALT(CMD_CODE_BIN   ), 1,  1, NIL, NIL,              false, do_bin_command,     NIL,                      NIL, SIG_BIN_STR,    HELP_BIN_STR},
+    {"CHAR",   ALT(CMD_CODE_CHAR  ), 1,  1, NIL, NIL,              false, do_char_command,    NIL,                      NIL, SIG_CHAR_STR,    HELP_CHAR_STR},
+    {"CHECK",  ALT(CMD_CODE_CHECK ), 0,  0, NIL, NIL,              false, do_check_command,   NIL,                      NIL, SIG_CHECK_STR,  HELP_CHECK_STR},
+    {"CONFIG", ALT(CMD_CODE_CONFIG), 1,  1, NIL, NIL,              false, do_config_command,  NIL,                      NIL, SIG_CONFIG_STR, HELP_CONFIG_STR},
+   // {"DEFINED", ALT(CMD_CODE_DEFINED), 1, 1, defined_arg_parser, NIL, true, NIL, defined_raw_command, NIL, SIG_DEFINED_STR, HELP_DEFINED_STR}, 
+    {"HELP",   ALT(CMD_CODE_HELP  ), 0,  1, NIL, NIL,              false, do_help_command,    NIL,                      NIL, SIG_HELP_STR,   HELP_HELP_STR},
+    {"HEX",    ALT(CMD_CODE_HEX   ), 1,  1, NIL, NIL,              false, do_hex_command,     NIL,                      NIL, SIG_HEX_STR,    HELP_HEX_STR},
+    {"IF",     ALT(CMD_CODE_IF    ), 2,  3, NIL, NIL,               true,                     NIL, do_if_command,       NIL, SIG_IF_STR,     HELP_IF_STR},
+    {"LIST",   ALT(CMD_CODE_LIST  ), 0,  3, NIL, NIL,              false, do_list_command,    NIL,                      NIL, SIG_LIST_STR,   HELP_LIST_STR},
+    {"LOAD",   ALT(CMD_CODE_LOAD  ), 1,  1, NIL, NIL,              false, do_load_command,    NIL,                      NIL, SIG_LOAD_STR,   HELP_LOAD_STR},
+    {"PARMS",  ALT(CMD_CODE_PARMS ), 0, 10, NIL, NIL,               true,                     NIL, do_parms_command,    NIL, SIG_PARMS_STR,  HELP_PARMS_STR},
+    {"PAL",    ALT(CMD_CODE_PAL   ), 0,  0, NIL, palette_keywords, false, do_palette_command, NIL,                      NIL, SIG_PALETTE_STR,  HELP_PALETTE_STR},
+    {"PRINT",  ALT(CMD_CODE_PRINT ), 0, 10, NIL, NIL,              false, do_print_command,   NIL,                      NIL, SIG_PRINT_STR,  HELP_PRINT_STR},
+    {
+        .name        = "REPEAT",
+        .min_arity   = 2,
+        .max_arity   = 2,
+        .arg_parser  = repeat_arg_parser,
+        .arg_mode    = COMMAND_ARGS_RAW,
+        .raw_func    = do_repeat_command,
+        .signature   = SIG_REPEAT_STR,
+        .help        = HELP_REPEAT_STR,
+    },
+    {"RETURN", ALT(CMD_CODE_RETURN), 0, 10, NIL, NIL,              false, do_return_command,  NIL,                      NIL, SIG_RETURN_STR, HELP_RETURN_STR},
+    {"SRVS",   ALT(CMD_CODE_SRVS  ), 1, 10, NIL, NIL,               true,                     NIL, do_srvs_command,     NIL, SIG_SRVS_STR,   HELP_SRVS_STR},
+    {"TEST",   ALT(CMD_CODE_TEST  ), 1,  2, NIL, NIL,               true,                     NIL, do_test_command,     NIL, SIG_TEST_STR,   HELP_TEST_STR},
+    {"TYPE",   ALT(CMD_CODE_TYPE  ), 1,  1, NIL, NIL,              false, do_type_command,    NIL,                      NIL, SIG_TYPE_STR,   HELP_TEST_STR},
+    {"WATCH",  ALT(CMD_CODE_WATCH ), 0,  2, NIL, NIL,               true,                     NIL, do_watch_command,    NIL, SIG_WATCH_STR,  HELP_WATCH_STR},
+    {"WHEN",   ALT(CMD_CODE_WHEN  ), 1, COMMAND_ARITY_VARIADIC, when_arg_parser, NIL, true, NIL, do_when_command, NIL, SIG_WHEN_STR, HELP_WHEN_STR},
+
+
+};
+
+
+PUBLIC command_array_t Command_Table = { ARRAY_SIZE(cmd_list), cmd_list };
+
+
+// End of file: command_table.c
+
+
+
+================================================================================
+FILE: cmd_table.h
+================================================================================
+
+// File: command_table.h
+
+
+#ifndef COMMAND_TABLE_H
+#define COMMAND_TABLE_H
+
+#include "command.h"
+
+typedef enum 
+{   //             v -- must start at one!
+    CMD_CODE_BIN = 1,     // Convert to binary.
+    CMD_CODE_CHAR,        // Convert to character.
+    CMD_CODE_CHECK,       // Calculate config file checksum.
+    CMD_CODE_CONFIG,      // Dump out config file.
+    CMD_CODE_DEFINED,     // Check for variable defined.
+    CMD_CODE_HELP,        // Dump out a list of commands.
+    CMD_CODE_HEX,         // Convert int to hex.
+    CMD_CODE_IF,          // Test expression.
+    CMD_CODE_LIST,        // List the configed ports.
+    CMD_CODE_LOAD,        // Load config file and if valid save to flash.
+    CMD_CODE_PARMS,       // Dump parameters.
+    CMD_CODE_PAL,         // Manage color palettes.
+    CMD_CODE_PIN,         // Define pin driver.
+    CMD_CODE_PRINT,       // Print values.
+    CMD_CODE_RETURN,      // Return result.
+    CMD_CODE_SRVS,        // Setup Att services.
+    CMD_CODE_TEST,        // Run a test  (expected) (expression) return True if match.
+    CMD_CODE_TYPE,        // Show the type of a value.
+    CMD_CODE_WATCH,       // Set or clear watch on vars.
+    CMD_CODE_WHEN,        // Execute an action when a predicate becomes true.
+
+} ALT_CMD_CODE;
+
+#define ALT(x) (command_code_t)(x)    // used to 'join' enums.
+
+// num_params == 0 passes params == NULL. Every command function must guard for this.
+
+extern command_array_t Command_Table;
+
+#endif // COMMAND_TABLE_H
+
+
+// End of file: command_table.h
+
+
+
+================================================================================
+FILE: cmd_test.c
+================================================================================
+
+// File: cmd_test.c
+
+#include "common.h"
+#include "cmd_test.h"
+
+#include <string.h>
+#include "print.h"
+#include "shell.h"
+
+
+//==========================================================================================================================
+//
+PUBLIC const atom_t* do_test_command(context_t* context, const command_t* cmd, size_t argc, const atom_t** argv)
+{
+    UNUSED(cmd);
+
+    if (argc != 2) { return Result_Error(context, "TEST requires exactly 2 arguments"); }
+
+    const atom_t* lhs = Eval_Expression(context, argv[0]);
+
+    if (!lhs) { return NULL; }
+
+    const atom_t* rhs = Eval_Expression(context, argv[1]);
+
+    if (!rhs) { return NULL; }
+
+    return Result_Bool(context, Atom_Equals(lhs, rhs));
+}
+
+
+// End of file: cmd_test.c
+
+
+
+================================================================================
+FILE: cmd_test.h
+================================================================================
+
+// File: cmd_test.h
+
+#ifndef CMD_TEST_H
+#define CMD_TEST_H
+
+#include "command.h"
+
+#define SIG_TEST_STR \
+    "TEST <expected> <expr> -> BOOL\n"
+
+#define HELP_TEST_STR \
+    "TEST <expected> <expr> -> BOOL - Evaulate <expr> and return true if result matches <expected>.\n"
+
+extern CMD_RAW_PROTO(do_test_command);
+
+#endif // CMD_TEST_H
+
+
+// End of file: cmd_test.h
+
+
+
+================================================================================
+FILE: cmd_type.c
+================================================================================
+
+// File: cmd_type.c
+
+#include "common.h"
+#include "cmd_type.h"
+
+
+//==========================================================================================================================
+//
+PUBLIC const atom_t* do_type_command(context_t* context, const command_t* cmd, size_t argc, const atom_t* argv)
+{
+    UNUSED(cmd);
+
+    if (argc > 1) { return Result_Error(context, "TYPE only takes 1 argument!"); }
+
+    if (!argc) { return NULL; }
+
+    return Result_CString(context, Atom_TypeString(argv));
+}
+
+
+// End of file: cmd_type.c
+
+
+
+================================================================================
+FILE: cmd_type.h
+================================================================================
+
+// File: cmd_type.h
+
+#ifndef CMD_TYPE_H
+#define CMD_TYPE_H
+
+#include "command.h"
+
+#define SIG_TYPE_STR \
+    "TYPE <expr>\n"
+
+#define HELP_TYPE_STR \
+    "TYPE...\n"
+
+extern CMD_COOKED_PROTO(do_type_command);
+
+#endif // CMD_TYPE_H
+
+// End of file: cmd_type.h
+
+
+
+================================================================================
+FILE: cmd_watch.c
+================================================================================
+
+// File: cmd_watch.c
+
+#include "common.h"
+#include "cmd_watch.h"
+
+#include "error.h"
+#include "shell.h"
+#include "variables.h"
+
+
+// num_params == 0 passes params == NULL. Every command function must guard for this.
+
+//---------------------------------------------------------------------------------------------------------------------------------------
+//
+PUBLIC const atom_t* do_watch_command(context_t* context, const command_t* cmd, size_t argc, const atom_t** argv)
+{
+    UNUSED(context);  UNUSED(cmd);
+
+    if (argc > 2) {return POST_ERROR("Command has too many args!"); }
+
+    if (argc >= 1)
+    {
+        const atom_t* atom = *argv;
+
+        if (atom)
+        {
+            if (atom->type == ATOM_TYPE_VARIABLE)
+            {
+                variable_t* var = (variable_t*)atom->data.ptr;
+
+                if (var)
+                {
+                    bool do_watch = true;
+
+                    if (argc == 2)
+                    { 
+                        const atom_t* arg2 = *(argv + 1);
+                        Parse_Arg_Bool(arg2, &do_watch);
+                        printf("WATCH: %s, arg2 type %d\n", var->name, arg2->type);
+                    }
+
+                    if (do_watch)
+                    {
+//                        var->flags |= VAR_FLAG_WATCHED;
+                        Var_Watch(var, Shell_Current_Slot, true);
+                        DBG(0, DEBUG_VARIABLE, "WATCH ENABLED: %s flags=0x%08x\n", var->name, var->flags);
+                        return Result_Printf(context, "Watching %s", var->name);
+                    }
+                    else
+                    {
+//                        var->flags &= ~VAR_FLAG_WATCHED;
+                        Var_Watch(var, Shell_Current_Slot, false);
+                        DBG(0, DEBUG_VARIABLE, "WATCH DISABLED: %s flags=0x%08x\n", var->name, var->flags);
+                        return Result_Printf(context, "Unwatching %s", var->name);
+                    }
+                }
+                else { POST_ERROR("Command requires a variable parameter!"); }
+            }
+            else { POST_ERROR("Command requires a variable parameter!"); }
+        }
+        else { POST_ERROR("Arg is not an atom!"); }
+    }
+    return Result_CString(context, "Expect: WATCH <var>");
+}
+
+
+// End of file: cmd_watch.c
+
+
+
+================================================================================
+FILE: cmd_watch.h
+================================================================================
+
+// File: cmd_watch.h
+
+#ifndef CMD_WATCH_H
+#define CMD_WATCH_H
+
+#include "command.h"
+
+#define SIG_WATCH_STR \
+    "WATCH....\n"\
+
+#define HELP_WATCH_STR \
+    "WATCH.... ATTR - Display list of commands.\n"\
+    "LIST CMDS - Display list of commands.\n"\
+    "LIST VARS - Display list of variables.\n"
+
+extern CMD_RAW_PROTO(do_watch_command);
+
+#endif // CMD_WATCH_H
+
+// End of file: cmd_watch.h
+
+
+
+================================================================================
+FILE: cmd_when.c
+================================================================================
+
+// File: cmd_when.c
+
+#include "common.h"
+#include "cmd_when.h"
+
+#include <string.h>
+
+#include "balloc.h"
+#include "command.h"
+#include "error.h"
+#include "evaluator.h"
+#include "parser.h"
+
+#define WHEN_PREDICATE_FLAGS \
+    ATOM_CLONE_ALLOW_VARIABLES
+
+#define WHEN_ACTION_FLAGS \
+    (ATOM_CLONE_ALLOW_VARIABLES | \
+     ATOM_CLONE_ALLOW_COMMANDS | \
+     ATOM_CLONE_ALLOW_ASSIGNMENTS)
+
+
+#define WHEN_ARENA_SIZE 4096u
+
+typedef union
+{
+    max_align_t alignment;
+    uint8_t bytes[WHEN_ARENA_SIZE];
+} when_arena_storage_t;
+
+typedef struct
+{
+    when_arena_storage_t storage;
+    size_t used;
+} when_arena_t;
+
+PRIVATE when_arena_t* when_arenas = NULL;
+
+PRIVATE bool when_arena_used[MAX_WHEN_REGISTRATIONS];
+
+PRIVATE bool when_arenas_initialized = false;
+
+// -----------------------------------------------------------------------------
+// Internal representation
+// -----------------------------------------------------------------------------
+
+typedef enum
+{
+    WHEN_MODE_ONCE = 0,
+    WHEN_MODE_REPEAT,
+    WHEN_MODE_RESET,
+    WHEN_MODE_CANCEL
+
+} when_mode_t;
+
+
+typedef struct
+{
+    bool active;
+    bool fired;
+    bool repeat;
+    bool previous;
+
+    when_id_t id;
+
+    atom_t* predicate;
+    atom_t* action;
+
+    when_arena_t* arena;
+
+} when_entry_t;
+
+
+PRIVATE when_entry_t entries[MAX_WHEN_REGISTRATIONS];
+PRIVATE when_id_t next_id = 1;
+PRIVATE bool initialized = false;
+
+
+// -----------------------------------------------------------------------------
+// Helpers
+// -----------------------------------------------------------------------------
+
+PRIVATE bool When_Arena_Initialize(void)
+{
+    // Already initialized.
+    //
+    if (when_arenas_initialized)
+    {
+        return true;
+    }
+
+    if (!PSRAM_Balloc)
+    {
+        return POST_ERROR(
+            "WHEN: PSRAM allocator unavailable"
+        );
+    }
+
+    // Allocate the entire arena pool once.
+    //
+    size_t size =
+        sizeof(when_arena_t) *
+        MAX_WHEN_REGISTRATIONS;
+
+    when_arena_t* pool =
+        Balloc(PSRAM_Balloc, size);
+
+    if (!pool)
+    {
+        return POST_ERROR(
+            "WHEN: unable to allocate arena pool"
+        );
+    }
+
+    // Initialize every arena.
+    //
+    memset(pool, 0, size);
+
+    // Mark every arena available.
+    //
+    memset(
+        when_arena_used,
+        0,
+        sizeof(when_arena_used)
+    );
+
+    // Publish the pool only after initialization.
+    //
+    when_arenas = pool;
+    when_arenas_initialized = true;
+
+    return true;
+}
+
+PRIVATE when_arena_t* When_Arena_Acquire(void)
+{
+    if (!when_arenas_initialized || !when_arenas)
+    {
+        return NULL;
+    }
+
+    for (size_t i = 0;
+         i < MAX_WHEN_REGISTRATIONS;
+         ++i)
+    {
+        if (!when_arena_used[i])
+        {
+            when_arena_used[i] = true;
+
+            when_arena_t* arena = &when_arenas[i];
+
+            arena->used = 0;
+
+            return arena;
+        }
+    }
+
+    return NULL;
+}
+
+PRIVATE void When_Arena_Release(when_arena_t* arena)
+{
+    if (!when_arenas_initialized ||
+        !when_arenas ||
+        !arena)
+    {
+        return;
+    }
+
+    for (size_t i = 0;
+         i < MAX_WHEN_REGISTRATIONS;
+         ++i)
+    {
+        if (&when_arenas[i] == arena)
+        {
+            arena->used = 0;
+            when_arena_used[i] = false;
+            return;
+        }
+    }
+
+    POST_ERROR("WHEN: invalid arena release");
+}
+
+
+PRIVATE void* when_arena_alloc(
+    void* user,
+    size_t size
+)
+{
+    when_arena_t* arena = user;
+
+    if (!arena || !size)
+        return NULL;
+
+    const size_t align = _Alignof(max_align_t);
+
+    if (arena->used > SIZE_MAX - (align - 1))
+        return NULL;
+
+    size_t offset =
+        (arena->used + align - 1) &
+        ~(align - 1);
+
+    if (offset > WHEN_ARENA_SIZE)
+        return NULL;
+
+    if (size > WHEN_ARENA_SIZE - offset)
+        return NULL;
+
+    void* result = arena->storage.bytes + offset;
+
+    arena->used = offset + size;
+
+    return result;
+}
+
+
+PRIVATE when_entry_t* find_entry(when_id_t id)
+{
+    if (!id) { return NULL; }
+
+    for (size_t i = 0; i < ARRAY_SIZE(entries); ++i)
+    {
+        if (entries[i].active && entries[i].id == id)
+        {
+            return &entries[i];
+        }
+    }
+
+    return NULL;
+}
+
+
+PRIVATE when_entry_t* allocate_entry(void)
+{
+    for (size_t i = 0; i < ARRAY_SIZE(entries); ++i)
+    {
+        if (!entries[i].active)
+        {
+            memset(&entries[i], 0, sizeof(entries[i]));
+            return &entries[i];
+        }
+    }
+
+    return NULL;
+}
+
+
+PRIVATE bool append_arg(
+    parser_t* parser,
+    atom_t* command,
+    atom_t** tail,
+    atom_t* arg)
+{
+    UNUSED(parser);
+
+    if (!arg) { return false; }
+
+    arg->next = 0;
+
+    if (*tail)
+    {
+        (*tail)->next = PTR_RLINK(*tail, arg);
+    }
+    else
+    {
+        command->data.call.args = arg;
+    }
+
+    *tail = arg;
+
+    return true;
+}
+
+
+PRIVATE atom_t* new_mode_atom(context_t* context, when_mode_t mode)
+{
+    atom_t* atom = Atom_New(context);
+
+    if (!atom) { return NULL; }
+
+    atom->type = ATOM_TYPE_UINT;
+    atom->data.ui = (uint32_t)mode;
+
+    return atom;
+}
+
+
+PRIVATE bool get_mode(const atom_t* atom, when_mode_t* mode)
+{
+    if (!atom || !mode || atom->type != ATOM_TYPE_UINT)
+    {
+        return false;
+    }
+
+    if (atom->data.ui > WHEN_MODE_CANCEL)
+    {
+        return false;
+    }
+
+    *mode = (when_mode_t)atom->data.ui;
+    return true;
+}
+
+
+// -----------------------------------------------------------------------------
+// Initialization
+// -----------------------------------------------------------------------------
+
+PUBLIC void When_Initialize(void)
+{
+    if (!When_Arena_Initialize())
+    {
+        initialized = false;
+        return;
+    }
+
+    memset(entries, 0, sizeof(entries));
+
+    memset(
+        when_arena_used,
+        0,
+        sizeof(when_arena_used)
+    );
+
+    for (size_t i = 0;
+         i < MAX_WHEN_REGISTRATIONS;
+         ++i)
+    {
+        when_arenas[i].used = 0;
+    }
+
+    next_id = 1;
+    initialized = true;
+}
+
+
+// -----------------------------------------------------------------------------
+// Registration
+// -----------------------------------------------------------------------------
+
+PUBLIC bool When_Register(
+    const atom_t* predicate,
+    const atom_t* action,
+    bool repeat,
+    when_id_t* id)
+{
+    if (id)
+    {
+        *id = 0;
+    }
+
+    if (!initialized)
+    {
+        return POST_ERROR("WHEN: not initialized");
+    }
+
+    if (!predicate || !action)
+    {
+        return POST_ERROR("WHEN: invalid predicate or action");
+    }
+
+    // Find an unused registration slot.
+    //
+    when_entry_t* entry = allocate_entry();
+
+    if (!entry)
+    {
+        return POST_ERROR("WHEN: registration table full");
+    }
+
+    // Acquire a private arena for this registration.
+    // The arena owns both ASTs and all cloned strings.
+    //
+    when_arena_t* arena = When_Arena_Acquire();
+
+    if (!arena)
+    {
+        return POST_ERROR("WHEN: no persistent arena available");
+    }
+
+    // Configure the recursive clone engine.
+    // Predicates may reference variables but cannot
+    // execute commands or perform assignments.
+    //
+    atom_clone_context_t clone = {
+        .alloc     = when_arena_alloc,
+        .user      = arena,
+        .flags     = ATOM_CLONE_ALLOW_VARIABLES,
+        .nodes     = 0,
+        .max_nodes = ATOM_CLONE_MAX_NODES,
+        .max_depth = ATOM_CLONE_MAX_DEPTH
+    };
+
+    // Clone the predicate.
+    //
+    atom_t* predicate_copy =
+        Atom_Clone_Tree(&clone, predicate);
+
+    if (!predicate_copy)
+    {
+        When_Arena_Release(arena);
+        return POST_ERROR("WHEN: unable to clone predicate");
+    }
+
+    // Actions may execute commands, reference variables,
+    // and perform assignments.
+    //
+    clone.flags =
+        ATOM_CLONE_ALLOW_VARIABLES |
+        ATOM_CLONE_ALLOW_COMMANDS |
+        ATOM_CLONE_ALLOW_ASSIGNMENTS;
+
+    // Clone the action into the same arena.
+    //
+    atom_t* action_copy =
+        Atom_Clone_Tree(&clone, action);
+
+    if (!action_copy)
+    {
+        When_Arena_Release(arena);
+        return POST_ERROR("WHEN: unable to clone action");
+    }
+
+    // Both ASTs are now persistent and independent
+    // of the temporary parser heap.
+    //
+    // Assign the registration ID.
+    //
+    when_id_t new_id = next_id++;
+
+    if (next_id == 0)
+    {
+        next_id = 1;
+    }
+
+    // Commit the registration.
+    // active is set last so partially initialized
+    // entries are never visible to the poller.
+    //
+    entry->id        = new_id;
+    entry->predicate = predicate_copy;
+    entry->action    = action_copy;
+    entry->arena     = arena;
+
+    entry->repeat    = repeat;
+    entry->previous  = false;
+    entry->fired     = false;
+
+    entry->active    = true;
+
+    if (id)
+    {
+        *id = new_id;
+    }
+
+    return true;
+}
+
+
+// -----------------------------------------------------------------------------
+// Reset / cancel
+// -----------------------------------------------------------------------------
+
+PUBLIC bool When_Reset(when_id_t id)
+{
+    when_entry_t* entry = find_entry(id);
+
+    if (!entry) { return false; }
+
+    entry->previous = false;
+    entry->fired = false;
+
+    return true;
+}
+
+
+PUBLIC bool When_Cancel(when_id_t id)
+{
+    when_entry_t* entry = find_entry(id);
+
+    if (!entry) { return false; }
+
+    // Persistent AST storage is owned by PSRAM_Balloc.
+    // Individual AST allocations cannot be freed here.
+    memset(entry, 0, sizeof(*entry));
+
+    return true;
+}
+
+
+PUBLIC size_t When_Count(void)
+{
+    size_t count = 0;
+
+    for (size_t i = 0; i < ARRAY_SIZE(entries); ++i)
+    {
+        if (entries[i].active) { ++count; }
+    }
+
+    return count;
+}
+
+
+// -----------------------------------------------------------------------------
+// Custom WHEN argument parser
+//
+// Syntax:
+//
+//   WHEN predicate action
+//   WHEN REPEAT predicate action
+//   WHEN RESET id
+//   WHEN CANCEL id
+//
+// The first argument is an internal mode atom. The remaining arguments are
+// ordinary parsed ABLE expressions.
+// -----------------------------------------------------------------------------
+
+PUBLIC bool when_arg_parser(
+    parser_t* parser,
+    atom_t* atom,
+    const command_t* cmd)
+{
+    UNUSED(cmd);
+
+    if (!parser || !atom)
+    {
+        return POST_ERROR("WHEN: invalid parser arguments");
+    }
+
+    atom_t* tail = NULL;
+    atom->data.call.args = NULL;
+
+    when_mode_t mode = WHEN_MODE_ONCE;
+
+    // -------------------------------------------// ---------------------------------------------------------
+    // Optional mode keyword.
+    // ---------------------------------------------------------
+
+    if (parser->cur)
+    {
+        const char* word = NULL;
+
+        if (parser->cur->type == ATOM_TYPE_WORD)
+        {
+            word = parser->cur->data.word;
+        }
+        else if (parser->cur->type == ATOM_TYPE_SYMBOL)
+        {
+            word = parser->cur->data.symbol;
+        }
+
+        if (word)
+        {
+            if (strcmp(word, "REPEAT") == 0)
+            {
+                mode = WHEN_MODE_REPEAT;
+                Parser_Next(parser);
+            }
+            else if (strcmp(word, "RESET") == 0)
+            {
+                mode = WHEN_MODE_RESET;
+                Parser_Next(parser);
+            }
+            else if (strcmp(word, "CANCEL") == 0)
+            {
+                mode = WHEN_MODE_CANCEL;
+                Parser_Next(parser);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------
+    // Store mode as the first internal argument.
+    // ---------------------------------------------------------
+
+    atom_t* mode_atom =
+        new_mode_atom(parser->context, mode);
+
+    if (!mode_atom)
+    {
+        return POST_ERROR("WHEN: out of atoms");
+    }
+
+    if (!append_arg(parser, atom, &tail, mode_atom))
+    {
+        return POST_ERROR("WHEN: cannot append mode");
+    }
+
+    // ---------------------------------------------------------
+    // RESET and CANCEL require one ID expression.
+    // ---------------------------------------------------------
+
+    if (mode == WHEN_MODE_RESET ||
+        mode == WHEN_MODE_CANCEL)
+    {
+        atom_t* id_expr =
+            Parser_Parse_Expression(parser, 0);
+
+        if (!id_expr)
+        {
+            return POST_ERROR(
+                "WHEN %s requires an ID",
+                mode == WHEN_MODE_RESET
+                    ? "RESET"
+                    : "CANCEL"
+            );
+        }
+
+        if (!append_arg(parser, atom, &tail, id_expr))
+        {
+            return POST_ERROR("WHEN: cannot append ID");
+        }
+
+        return true;
+    }
+
+    // ---------------------------------------------------------
+    // Parse predicate.
+    //
+    // Syntax:
+    //
+    // WHEN <predicate> : <action>
+    // ---------------------------------------------------------
+
+    atom_t* predicate =
+        Parser_Parse_Expression(parser, 0);
+
+    if (!predicate)
+    {
+        return POST_ERROR("WHEN: predicate required");
+    }
+
+    // ---------------------------------------------------------
+    // Require ':' separator.
+    // ---------------------------------------------------------
+
+    if (!parser->cur ||
+        parser->cur->type != ATOM_TYPE_PUNCT ||
+        parser->cur->data.word[0] != ':')
+    {
+        return POST_ERROR(
+            "WHEN: expected ':' between predicate and action"
+        );
+    }
+
+    // Consume ':'.
+    //
+    Parser_Next(parser);
+
+    // ---------------------------------------------------------
+    // Parse action.
+    // ---------------------------------------------------------
+
+    atom_t* action =
+        Parser_Parse_Expression(parser, 0);
+
+    if (!action)
+    {
+        return POST_ERROR("WHEN: action required");
+    }
+
+    // ---------------------------------------------------------
+    // Append predicate and action.
+    // ---------------------------------------------------------
+
+    if (!append_arg(parser, atom, &tail, predicate))
+    {
+        return POST_ERROR("WHEN: cannot append predicate");
+    }
+
+    if (!append_arg(parser, atom, &tail, action))
+    {
+        return POST_ERROR("WHEN: cannot append action");
+    }
+
+    return true;
+}
+
+// -----------------------------------------------------------------------------
+// Raw command handler
+// -----------------------------------------------------------------------------
+
+PUBLIC const atom_t* do_when_command(context_t* context, const command_t* cmd, size_t argc, const atom_t** argv)
+{
+    UNUSED(cmd);
+
+    if (!argc || !argv || !argv[0])
+    {
+        return POST_ERROR("WHEN: invalid arguments");
+    }
+
+    when_mode_t mode;
+
+    if (!get_mode(argv[0], &mode))
+    {
+        return POST_ERROR("WHEN: invalid mode");
+    }
+
+    // RESET
+    //
+    if (mode == WHEN_MODE_RESET)
+    {
+        uint32_t id;
+
+        if (argc != 2 || !Atom_To_U32(argv[1], &id))
+        {
+            return POST_ERROR("WHEN RESET requires a numeric ID");
+        }
+
+        if (!When_Reset(id))
+        {
+            return POST_ERROR("WHEN: registration %lu not found",
+                              (unsigned long)id);
+        }
+
+        return Result_Bool(context, true);
+    }
+
+    // CANCEL
+    //
+    if (mode == WHEN_MODE_CANCEL)
+    {
+        uint32_t id;
+
+        if (argc != 2 || !Atom_To_U32(argv[1], &id))
+        {
+            return POST_ERROR("WHEN CANCEL requires a numeric ID");
+        }
+
+        if (!When_Cancel(id))
+        {
+            return POST_ERROR("WHEN: registration %lu not found",
+                              (unsigned long)id);
+        }
+
+        return Result_Bool(context, true);
+    }
+
+    // Register a new condition.
+    //
+    if (argc != 3 || !argv[1] || !argv[2])
+    {
+        return POST_ERROR("WHEN requires predicate and action");
+    }
+
+    when_id_t id;
+
+    if (!When_Register(
+            argv[1],
+            argv[2],
+            mode == WHEN_MODE_REPEAT,
+            &id))
+    {
+        return POST_ERROR("WHEN: unable to register condition");
+    }
+
+    return Result_UInt(context, id);
+}
+
+
+// -----------------------------------------------------------------------------
+// Polling
+//
+// Call this periodically from the shell loop.
+//
+// A condition fires only on a false-to-true transition.
+// REPEAT registrations can fire again after becoming false.
+// -----------------------------------------------------------------------------
+
+PUBLIC void When_Poll(context_t* context)
+{
+    if (!initialized || !context || !context->heap)
+    {
+        return;
+    }
+
+    for (size_t i = 0; i < ARRAY_SIZE(entries); ++i)
+    {
+        when_entry_t* entry = &entries[i];
+
+        if (!entry->active ||
+            !entry->predicate ||
+            (!entry->repeat && entry->fired))
+        {
+            continue;
+        }
+
+        // Evaluate the predicate using the scratch heap.
+        //
+        Balloc_Clear(context->heap);
+
+        const atom_t* result =
+            Eval_Expression(context, entry->predicate);
+
+        uint32_t value = 0;
+
+        bool valid = result && Atom_To_Bool(result, &value);
+        bool current = valid && (value != 0);
+
+printf(
+    "WHEN id=%lu valid=%d current=%d previous=%d\n",
+    (unsigned long)entry->id,
+    valid,
+    current,
+    entry->previous
+);
+
+        if (!valid)
+        {
+            Balloc_Clear(context->heap);
+            continue;
+        }
+
+        // Detect false-to-true transition.
+        //
+        bool rising_edge = current && !entry->previous;
+
+        entry->previous = current;
+
+        if (rising_edge)
+        {
+            // Execute the stored action.
+            //
+            const atom_t* action_result =
+                Eval_Expression(context, entry->action);
+
+            UNUSED(action_result);
+
+            // One-shot: retain registration, but don't execute again
+            // until explicitly reset.
+            //
+            if (!entry->repeat)
+            {
+                entry->fired = true;
+            }
+        }
+
+        Balloc_Clear(context->heap);
+    }
+}
+
+// PUBLIC void When_Poll(context_t* context)
+// {
+//     if (!initialized || !context || !context->heap)
+//     {
+//         return;
+//     }
+
+//     for (size_t i = 0; i < ARRAY_SIZE(entries); ++i)
+//     {
+//         when_entry_t* entry = &entries[i];
+
+//         if (!entry->active || !entry->predicate)
+//         {
+//             continue;
+//         }
+
+//         // Each evaluation uses the supplied scratch heap.
+//         //
+//         Balloc_Clear(context->heap);
+
+//         const atom_t* result =
+//             Eval_Expression(context, entry->predicate);
+
+//         uint32_t value = 0;
+
+//         bool valid = result && Atom_To_Bool(result, &value);
+
+//         bool current = valid && (value != 0);
+
+//         if (!valid)
+//         {
+//             Balloc_Clear(context->heap);
+//             continue;
+//         }
+
+//         bool rising_edge = current && !entry->previous;
+
+//         entry->previous = current;
+
+//         if (rising_edge)
+//         {
+//             const atom_t* action_result =
+//                 Eval_Expression(context, entry->action);
+
+//             UNUSED(action_result);
+
+//             if (!entry->repeat)
+//             {
+//                 // One-shot registration.
+//                 //
+//                 entry->active = false;
+//             }
+//         }
+
+//         Balloc_Clear(context->heap);
+//     }
+// }
+
+
+// End of file: cmd_when.c
+
+
+
+================================================================================
+FILE: cmd_when.h
+================================================================================
+
+// File: cmd_when.h
+
+
+#ifndef CMD_WHEN_H
+#define CMD_WHEN_H
+
+#include "common.h"
+#include "atom.h"
+#include "context.h"
+#include "command.h"
+
+#define MAX_WHEN_REGISTRATIONS 32
+
+typedef uint32_t when_id_t;
+
+/*
+ * Initialize the WHEN registration table.
+ *
+ * Call after PSRAM_Balloc has been initialized.
+ */
+extern void When_Initialize(void);
+
+#define SIG_WHEN_STR \
+    "TEST <expected> <expr> -> BOOL\n"
+
+#define HELP_WHEN_STR \
+    "TEST <expected> <expr> -> BOOL - Evaulate <expr> and return true if result matches <expected>.\n"
+
+// Custom parser and raw command handler.
+extern bool when_arg_parser(parser_t* parser, atom_t* atom, const command_t* cmd);
+
+extern CMD_RAW_PROTO(do_when_command);
+
+// /*
+//  * Register a predicate/action pair.
+//  *
+//  * predicate: unevaluated predicate expression AST.
+//  * action:    unevaluated action expression AST.
+//  * repeat:    false = one-shot; true = repeated rising-edge trigger.
+//  * id:        receives the registration ID.
+//  *
+//  * The ASTs are cloned into persistent PSRAM storage.
+//  */
+// extern bool When_Register(
+//     const atom_t* predicate,
+//     const atom_t* action,
+//     bool repeat,
+//     when_id_t* id
+// );
+
+/*
+ * Poll all registrations.
+ *
+ * Use a dedicated scratch evaluation context. Its heap may be cleared
+ * between evaluations; registered ASTs are stored persistently.
+ */
+extern void When_Poll(context_t* context);
+
+/*
+ * Rearm a registration.
+ *
+ * The next poll treats the predicate as having previously been false.
+ */
+extern bool When_Reset(when_id_t id);
+
+/*
+ * Cancel and remove a registration.
+ */
+extern bool When_Cancel(when_id_t id);
+
+/*
+ * Return the number of active registrations.
+ */
+extern size_t When_Count(void);
+
+#endif // CMD_WHEN_H
+
+// End of file: cmd_when.h
+
+

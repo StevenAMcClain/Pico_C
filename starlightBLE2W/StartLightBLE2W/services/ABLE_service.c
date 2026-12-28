@@ -202,9 +202,9 @@ PUBLIC void Att_Poll_Changes(void)
     {
         if (!(mask & 1u)) { continue; }
 
-        variable_t* var = Var_Get(Att_Values[i].name);
-
-        if (var && Att_Var_Get(var)) { Var_Notify(var); }
+        // Var_Get refreshes the cached value and notifies watchers
+        // only when the actual value has changed.
+        (void)Var_Get(Att_Values[i].name);
     }
 }
 

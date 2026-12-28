@@ -5,10 +5,6 @@
 #include "picopins.h"
 
 
-//#define PICOPINS_RESERVED 0xFF800000
-#define PICOPINS_RESERVED 0x0000000000000F33ULL
-
-
 PRIVATE void start_critical(picopins_t* pins)
 {
     critical_section_enter_blocking(&pins->picopins_cs);
